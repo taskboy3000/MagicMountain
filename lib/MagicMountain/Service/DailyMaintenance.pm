@@ -185,7 +185,6 @@ sub open_bot_window ($self, $maint) {
     my $deadline_timer;
     my $deadline_fired = 0;
     my $subprocess;
-    my $bot_turn_pid;
 
     $subprocess = Mojo::IOLoop->subprocess(
         sub ($subprocess) {
@@ -206,24 +205,39 @@ sub open_bot_window ($self, $maint) {
         },
         sub ($subprocess, $err, @results) {
             my $exit_code = $results[0] // -1;
-            Mojo::IOLoop->cancel($deadline_timer) if $deadline_timer;
+            # NOTE: Mojo::IOLoop->cancel does not exist (class method); the
+            # timer-removal API is ->remove. Pre-P1.3 this line threw in the
+            # completion callback, so a normal bot-window finish never rolled
+            # over and the window had to wait for the watchdog.
+            Mojo::IOLoop->remove($deadline_timer) if $deadline_timer;
+            # Normal completion: the bot process is already reaped by the
+            # worker, so nothing to fence. (If a force-close grace period is
+            # in flight, _rollover is a no-op — the grace poll owns it.)
+            $maint->bot_turn_pid(0);
+            $maint->bot_worker_pid(0);
             $app->log->info("Bot window finished with code $exit_code");
             $maint->_rollover;
         },
     );
 
+    # P1.3: publish both pids on the maintenance object so the deadline
+    # timer and the watchdog can TERM *and reap* before rolling over.
     $subprocess->on(progress => sub ($subprocess, $pid) {
-        $bot_turn_pid = $pid;
+        $maint->bot_turn_pid($pid);
         $app->log->debug("Bot-turn subprocess pid: $pid");
+    });
+
+    # The worker pid is not available until Mojo::IOLoop::Subprocess forks
+    # it on the next tick, so capture it there.
+    Mojo::IOLoop->next_tick(sub {
+        $maint->bot_worker_pid($subprocess->pid) if $subprocess->pid;
     });
 
     if ($deadline_seconds > 0) {
         $deadline_timer = Mojo::IOLoop->timer($deadline_seconds => sub {
             return if $deadline_fired++;
-            $app->log->warn("Bot window deadline reached — closing window regardless");
-            kill('TERM', $bot_turn_pid) if $bot_turn_pid;
-            kill('TERM', $subprocess->pid) if $subprocess && $subprocess->pid;
-            $maint->_rollover;
+            $maint->force_close_window(
+                "Bot window deadline reached — closing window regardless");
         });
     }
 

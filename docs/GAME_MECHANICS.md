@@ -78,11 +78,11 @@ The maintenance window has two phases: a **bot window** (external subprocess) an
 4. While the window is open:
    - `in_maintenance` stays 0 — normal game operation continues
    - Bot logins require `X-Bot-Service-Token`; non-bot logins get HTTP 503 (token gate in `Sessions::_build_session`)
-5. The window closes via `_rollover`, triggered by any of: subprocess completion callback, the deadline timer (kills the bot-turn process and calls `_rollover` directly), or the 60-second watchdog in `dailyMaintenance` (force-closes any window still open past the deadline)
+5. The window closes via `force_close_window` / `_rollover`, triggered by any of: subprocess completion callback, the deadline timer (delegates to `Maintenance::force_close_window` — TERM-signals the bot-turn and worker pids, polls with a bounded grace period, then rolls over), or the 60-second watchdog in `dailyMaintenance` (same `force_close_window` path). Bot sessions are additionally fenced server-side: a session tagged with a stale bot-window epoch gets HTTP 503 on authenticated routes
 
 **Rollover Phase** (when last bot finishes or deadline expires):
 
-1. `_backup_data` — copy all JSON data files to date-stamped backup directory
+1. `backup_data` — copy all JSON data files to date-stamped backup directory
 2. `in_maintenance(1)` — write routes return HTTP 503
 3. `on_maintenance` callback runs:
    - Clear `daily_modifiers`, `global_event_text`

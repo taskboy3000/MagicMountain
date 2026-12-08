@@ -98,12 +98,37 @@ Nothing else on this list can be safely verified until this is fixed.
   no faction influence. The section now always carries the complete data
   contract.
 
-- [ ] **P1.3 — Fence bot actions against day rollover.** **[verified]**
+- [x] **P1.3 — Fence bot actions against day rollover.** **[verified]**
   Both force-close paths (deadline timer `Service/DailyMaintenance.pm:220`,
   watchdog `Maintenance.pm:117-131`) roll over without reaping the bot
   subprocess; bots can act on the daemon after the day/season changed.
   Reap (waitpid with timeout) before `_rollover`, and/or reject bot actions
   whose season-day predates the rollover.
+  **Done 2026-12-08 — both halves implemented (reap-first + epoch fence).**
+  Both force-close paths now delegate to a new
+  `Maintenance::force_close_window($reason)`: it TERM-signals the bot-turn
+  and worker pids, polls (bounded grace: 5s, 0.5s interval) until both are
+  confirmed dead — or the grace expires, then rolls over anyway so a wedged
+  bot can never stall maintenance — with a re-entry guard against stacking
+  grace periods. `Service::DailyMaintenance::open_bot_window` publishes the
+  pids to the Maintenance object (progress callback → `bot_turn_pid`;
+  next_tick → `bot_worker_pid`, since `Mojo::IOLoop::Subprocess` defers the
+  fork) and its deadline timer delegates to `force_close_window`; the
+  watchdog does the same. Server-side fencing covers requests already in
+  flight: bot logins are tagged with the current bot-window epoch
+  (`bot_window_opened_at`; 0 outside any window) in
+  `Controller::Sessions::_build_session`, and the authenticated-route gate
+  in `MagicMountain.pm` rejects a stale-epoch session with HTTP 503.
+  Human sessions and bots outside any window (epoch 0 — manual `bot-turn`,
+  `Command::simulate` in-process agents) are unaffected. Bonus fix found
+  while testing: the subprocess completion callback called the
+  nonexistent `Mojo::IOLoop->cancel` (class method) — pre-P1.3 this threw,
+  so a normal window finish never rolled over and always fell through to
+  the watchdog; now `Mojo::IOLoop->remove`. Tests: `t/maintenance.t` P1.3
+  subtest (real IOLoop; forked stand-in bot killed before rollover),
+  `t/maintenance_window_deadline.t` (wedged subprocess, deadline path),
+  `t/bot_window_fence.t` (epoch tagging, 503 after rollover, fresh-epoch
+  re-login, human parity). Full suite 77 files / 887 tests green.
 
 - [ ] **P1.4 — Fix or delete `Bot/SellPolicy.pm:6` `faction_loyalist`.**
   **[verified]** Compares `$cust->{faction}` — a key that never exists

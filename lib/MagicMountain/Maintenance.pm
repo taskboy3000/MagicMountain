@@ -3,6 +3,7 @@ package MagicMountain::Maintenance;
 use File::Basename;
 use File::Copy;
 use Mojo::Base '-base', '-signatures';
+use Mojo::IOLoop;
 use POSIX qw(strftime mktime);
 
 has app             => sub { die "app is required" };
@@ -19,6 +20,9 @@ has next_run => sub ($self) {
 has in_maintenance => 0;
 has bot_window_open => 0;
 has bot_window_opened_at => 0;
+has bot_turn_pid   => 0;    # exec'd bot-turn grandchild (P1.3)
+has bot_worker_pid => 0;    # Mojo::IOLoop subprocess worker (P1.3)
+has _force_closing => 0;    # grace-period re-entry guard (P1.3)
 has _catching_up => 0;
 
 sub catch_up ($self, $missed_cycles) {
@@ -79,6 +83,52 @@ sub bot_window_deadline_seconds ($self) {
 sub mark_bot_window_open ($self) {
     $self->bot_window_open(1);
     $self->bot_window_opened_at($self->clock->());
+    $self->_force_closing(0);
+    return 1;
+}
+
+# P1.3: force-close the bot window without leaving a live bot behind.
+# Bots issue synchronous HTTP requests against the daemon; rolling over
+# while a bot process can still run lets it mutate the new day's state on
+# stale intent. Signal both pids, then poll (bounded) until they are gone
+# before running the rollover. The grace period is bounded so a wedged bot
+# can never stall maintenance — that is what the watchdog exists for.
+sub force_close_window ($self, $reason) {
+    return if $self->bot_window_open == 0;
+    return if $self->_force_closing;    # grace period already in progress
+
+    $self->app->log->warn($reason);
+    $self->_force_closing(1);
+
+    my @pids = grep { $_ } ($self->bot_turn_pid, $self->bot_worker_pid);
+    $self->bot_turn_pid(0);
+    $self->bot_worker_pid(0);
+    kill('TERM', $_) for @pids;
+
+    # Nothing to reap (e.g. no subprocess ever spawned): force-close
+    # immediately, as before the P1.3 fix.
+    if (!@pids) {
+        $self->_force_closing(0);
+        return $self->_rollover;
+    }
+
+    my $grace_seconds = 5;
+    my $poll_interval = 0.5;
+    my $elapsed       = 0;
+    my $poll;
+    $poll = Mojo::IOLoop->recurring($poll_interval => sub {
+        $elapsed += $poll_interval;
+        my @alive = grep { kill(0, $_) } @pids;
+        return if @alive && $elapsed < $grace_seconds;
+
+        Mojo::IOLoop->remove($poll);
+        $self->app->log->info(sprintf(
+            'Bot window force-close: %d bot pid(s) still alive after %.1fs grace',
+            scalar @alive, $elapsed,
+        )) if @alive;
+        $self->_force_closing(0);
+        $self->_rollover;
+    });
     return 1;
 }
 
@@ -122,11 +172,10 @@ sub dailyMaintenance ($self) {
         # though next_run was already advanced when the window opened.
         my $opened = $self->bot_window_opened_at || 0;
         if ($opened > 0 && $now - $opened >= $self->bot_window_deadline_seconds) {
-            $self->app->log->warn(sprintf(
+            return $self->force_close_window(sprintf(
                 "Bot window open %ds without completion — force-closing",
                 $now - $opened,
             ));
-            return $self->_rollover;
         }
         return;
     }

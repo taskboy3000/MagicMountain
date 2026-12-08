@@ -194,7 +194,7 @@ fires), runs the rollover callback and closes the window.
 ```
 Mojo::IOLoop (every 60s) → Maintenance::dailyMaintenance
   │
-  ├── Watchdog: window open past deadline? → _rollover (force-close)
+  ├── Watchdog: window open past deadline? → force_close_window (reap + rollover)
   │         (independent of next_run; closes the window if the subprocess
   │          completion signal was lost)
   ├── Check: is it time? (compare now against next_run)
@@ -208,10 +208,12 @@ Mojo::IOLoop (every 60s) → Maintenance::dailyMaintenance
   │     └── Schedule deadline timer (maintenance_bot_deadline_minutes)
   └── Return immediately (loop stays free to serve bot HTTP requests)
        ...
-  [subprocess exits OR deadline fires] → _rollover
-  │    (the deadline timer kills the wrapper AND the reported bot-turn PID AND
-  │     then calls _rollover directly — the window closes regardless of whether
-  │     the kill signal is ever delivered)
+  [subprocess exits OR deadline fires] → force_close_window (reap + rollover)
+  │    (TERM the wrapper AND the reported bot-turn PID, then poll with a
+  │     bounded grace period until both are confirmed dead — or the grace
+  │     expires — before calling _rollover; a bot can never mutate the new
+  │     day's state on stale intent. Re-entry guard: a grace period already
+  │     in progress is not restarted.)
   │
   ├── Backup data files to date-stamped directory
   ├── Set in_maintenance flag (gates write routes → HTTP 503)
@@ -225,16 +227,34 @@ Mojo::IOLoop (every 60s) → Maintenance::dailyMaintenance
 
 The window is guaranteed to close by the deadline through **three
 independent paths**: the subprocess completion callback (normal), the
-deadline timer (fires at `maintenance_bot_deadline_minutes`, calls
-`_rollover` directly), and the 60-second watchdog in `dailyMaintenance`
-(force-closes any window still open past the deadline). All three are
-idempotent — `_rollover` is a no-op once the flag is cleared.
+deadline timer (fires at `maintenance_bot_deadline_minutes`, delegates to
+`force_close_window`), and the 60-second watchdog in `dailyMaintenance`
+(also delegates to `force_close_window`). Both force-close paths share
+`Maintenance::force_close_window($reason)`: it TERM-signals the bot-turn
+and worker pids, polls (bounded grace: 5s, 0.5s interval) until they are
+confirmed dead, and only then runs `_rollover` — so a bot process is never
+left alive to act on the daemon after the day changes. A grace period
+already in progress is not restarted (re-entry guard), and a wedged bot
+that survives the grace period can never stall maintenance: the rollover
+proceeds anyway. All three paths are idempotent — `_rollover` is a no-op
+once the flag is cleared.
 
 **Route gating**: During the bot window, public read-only routes
 (`GET /`, `/login`, `/logout`, `DELETE /sessions`) remain available. Bot
 logins (requests with `X-Bot-Service-Token`) are allowed; non-bot logins
 get HTTP 503. During the brief rollover callback, all write routes return
 HTTP 503.
+
+**Bot session fence (P1.3)**: reaping the bot process is the primary
+defense, but a request already in flight — or a session left over from a
+wedged run — must still be rejected server-side. Bot logins are tagged
+with the current bot-window epoch (`bot_window_opened_at`; 0 outside any
+window). The authenticated-route gate in `MagicMountain.pm` rejects any
+request whose session epoch no longer matches the current window (the
+window rolled over, or a new one opened) with HTTP 503. Human sessions
+(no tag) and bots outside any window (epoch 0, e.g. a manual `bot-turn`)
+are unaffected — `Command::simulate` runs in-process agents and never
+opens a window, so it is never fenced.
 
 ### 3.3 Why Not In-Process Bot Dispatch?
 
@@ -1429,9 +1449,9 @@ bcrypt_cost: 10                 # bcrypt work factor
 
 1. Every 60 seconds, `dailyMaintenance()` is called.
 2. Watchdog: if a bot window is open and `now - bot_window_opened_at` is past
-   `maintenance_bot_deadline_minutes`, call `_rollover` to force-close the
-   window (recovery from a lost subprocess completion signal). This check
-   precedes the `next_run` gate so it fires on every tick.
+   `maintenance_bot_deadline_minutes`, call `force_close_window` to
+   force-close the window (recovery from a lost subprocess completion
+   signal). This check precedes the `next_run` gate so it fires on every tick.
 3. If current time has not reached `next_run`, it returns immediately (no-op).
 4. If `bot_window_open` is already true, return (exactly-once guard).
 5. If `next_run` has arrived, call `Service::DailyMaintenance::open_bot_window`:
@@ -1445,18 +1465,30 @@ bcrypt_cost: 10                 # bcrypt work factor
    f. Schedule deadline timer (`maintenance_bot_deadline_minutes` minutes).
 6. Return immediately — the event loop stays free to serve bot HTTP requests.
 
-**Subprocess completion or deadline or watchdog** → `_rollover`:
-1. `bot_window_open(0)` and reset `bot_window_opened_at` (exactly-once guard: if already 0, no-op).
-2. `_backup_data` — copy all JSON data files to date-stamped backup directory.
-3. `in_maintenance(1)` — write routes return HTTP 503.
-4. Invoke `on_maintenance` callback (rollover only — no bot runs here).
-5. `in_maintenance(0)`.
-6. Log window close.
+**Subprocess completion or deadline or watchdog** → `force_close_window` /
+`_rollover`:
+1. Force-close paths (`force_close_window($reason)`): TERM the bot-turn and
+   worker pids, clear them, then poll (bounded grace: 5s, 0.5s interval)
+   until both are confirmed dead — or the grace expires, in which case the
+   surviving pids are logged and the rollover proceeds anyway. A re-entry
+   guard prevents a second grace period from stacking. With no pids to
+   reap, the rollover runs immediately.
+2. `_rollover`: `bot_window_open(0)` and reset `bot_window_opened_at`
+   (exactly-once guard: if already 0, no-op).
+3. `backup_data` — copy all JSON data files to date-stamped backup directory.
+4. `in_maintenance(1)` — write routes return HTTP 503.
+5. Invoke `on_maintenance` callback (rollover only — no bot runs here).
+6. `in_maintenance(0)`.
+7. Log window close.
 
-The deadline timer kills both the wrapper and the reported bot-turn PID and
-then calls `_rollover` **directly** — the window closes by the deadline even if
-the kill signal is never delivered and the completion callback never fires.
-All three close paths are idempotent.
+The deadline timer and the watchdog both delegate to `force_close_window`,
+so the window closes by the deadline even if the kill signal is never
+delivered and the completion callback never fires — but only after the
+bot processes have had a bounded chance to die, so a bot is never left
+alive to act on the daemon after the day changes. All close paths are
+idempotent. Server-side, the authenticated-route gate also rejects bot
+sessions tagged with a stale bot-window epoch (HTTP 503), covering
+requests still in flight and sessions left over from a wedged run.
 
 **The watchdog check must precede the `next_run` gate** in `dailyMaintenance`.
 `next_run` is advanced when the window *opens*, so by the time a stalled window

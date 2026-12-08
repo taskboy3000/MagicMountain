@@ -58,6 +58,13 @@ sub create ($self) {
                 my $existing_acct = $self->accounts->get($player_id);
                 if ($existing_acct && $existing_acct->getCol('username') eq $name) {
                     $sess->touch;
+                    # P1.3: a login is a fresh intent — re-tag bot sessions
+                    # with the current window epoch so a re-login outside the
+                    # original window is not left holding a stale tag.
+                    if ($self->_bot_service_token) {
+                        $self->session(bot_window_epoch =>
+                            $self->app->maintenance->bot_window_opened_at // 0);
+                    }
                     my %vars = (
                         csrf_token => $self->csrf_token,
                         player     => { id => $player_id, displayName => $name },
@@ -282,6 +289,16 @@ sub _build_session ($self, $account, $ip, @rest) {
     }
 
     $self->session(playerId => $player_id);
+
+    # P1.3: tag bot sessions with the current bot-window epoch so the auth
+    # layer can reject a session whose window has since rolled over. Bots
+    # logging in outside any window (manual bot-turn) get epoch 0, matching
+    # the idle state, and are fenced only once a window opens and closes.
+    if ($self->_bot_service_token) {
+        $self->session(bot_window_epoch =>
+            $self->app->maintenance->bot_window_opened_at // 0);
+    }
+
     $self->audit_log->log('login',
         player_id   => $player_id,
         player_name => $account->getCol('username'),

@@ -565,6 +565,20 @@ sub buildRoutes ($self) {
             }
             return;
         }
+
+        # P1.3: reject stale bot sessions. A bot session tagged with a bot
+        # window epoch that no longer matches the current window (the window
+        # rolled over, or a new window opened) must not act on the daemon —
+        # its day's intent is spent. Bots outside any window (epoch 0) and
+        # human sessions (no tag) are unaffected.
+        my $bot_epoch = $c->session('bot_window_epoch');
+        if (defined $bot_epoch
+            && $bot_epoch != ($c->app->maintenance->bot_window_opened_at // 0)) {
+            $c->render(json => { ok => 0, error => 'Bot window is not open' },
+                status => 503);
+            return;
+        }
+
         return 1;
     });
 
