@@ -41,15 +41,21 @@ cover:
 report:
 	cover -summary
 
+# Perl sources for lint/format: tracked code only. Scratch & generated dirs
+# (.arch-review = October review pipeline, data = live game state, cover_db,
+# node_modules, .pi, original) must not leak into these scans — they carry
+# their own violations/style and are not part of the source tree (P5.5).
+PERL_FIND = find . \( -name .git -o -name cover_db -o -name node_modules \
+  -o -name .arch-review -o -name data -o -name original -o -name .pi \) -prune -o \
+  -type f \( -name '*.pl' -o -name '*.pm' -o -name '*.t' \) -print
+
 perlcritic:
 	@echo "Running perlcritic (severity 3 — stern)..."
-	@find . -name '*.pl' -o -name '*.pm' -o -name '*.t' -type f \
-	  | xargs perlcritic --verbose 8
+	@$(PERL_FIND) | xargs perlcritic --verbose 8
 
 perlcritic-brutal:
 	@echo "Running perlcritic (severity 5 — brutal)..."
-	@find . -name '*.pl' -o -name '*.pm' -o -name '*.t' -type f \
-	  | xargs perlcritic --severity 5 --verbose 8
+	@$(PERL_FIND) | xargs perlcritic --severity 5 --verbose 8
 
 verify: check-columns check-unintended-files check-doc-consistency check-log-event-category check-style
 	@echo "=== All verification checks passed ==="
@@ -83,8 +89,7 @@ check-log-event-category:
 .PHONY: indent ci-check verify verify-coverage check-columns check-unintended-files check-doc-consistency check-log-event-category test-budget test-budget-baseline
 indent:
 	@echo "Finding Perl files..."
-	@find . -name '*.pl' -o -name '*.pm' -o -name '*.t' -type f \
-		> .perltidy_file_list || true
+	@$(PERL_FIND) > .perltidy_file_list || true
 	@if [ ! -s .perltidy_file_list ]; then \
 	  echo "No Perl files found."; \
 	  rm -f .perltidy_file_list; \
