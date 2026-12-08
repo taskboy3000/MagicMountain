@@ -25,15 +25,13 @@ sub show ($self) {
         }
     }
 
-    my ($last_sale, $last_message);
-    if ($c) {
-        $last_sale    = $c->{last_sale};
-        $last_message = $c->{last_message};
-        $c->{last_sale}    = undef;
-        $c->{last_message} = undef;
-        $activity->customer($c);
-        $activity->save;
-    }
+    # Read-only: GET must not mutate state (P1.1). The message lifecycle is
+    # owned by the write side — a new offer clears last_message/last_sale
+    # (MarketVisit offer), each sale overwrites them, and a new customer
+    # starts without them. Consuming on read destroyed the message on any
+    # reload, fragment re-render, prefetch, or second tab.
+    my $last_sale    = $c ? $c->{last_sale}    : undef;
+    my $last_message = $c ? $c->{last_message} : undef;
 
     my $sell = $char->getCol('skill_selling') // 0;
     my $portrait_url;

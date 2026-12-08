@@ -61,12 +61,20 @@ Nothing else on this list can be safely verified until this is fixed.
 
 ## P1 — Verified live bugs (small, surgical)
 
-- [ ] **P1.1 — GET must not mutate state: `Controller/Market.pm:28-36`.**
+- [x] **P1.1 — GET must not mutate state: `Controller/Market.pm:28-36`.**
   **[verified]** The market `show` GET clears `last_sale`/`last_message` and
   saves — any reload, fragment re-render, or prefetch destroys the "last
   sale" message before the player reads it; two tabs race each other. Make
   consumption explicit (POST dismiss) or make the read non-destructive with
   a seen-flag. Add a regression test that renders twice.
+  **Done 2026-12-07:** chose the non-destructive-read option, but simpler
+  than a seen-flag: the write side already owns the full message lifecycle
+  (new offer clears both, each sale overwrites, new customers start clean —
+  `MarketVisit.pm:301-317,390-392,1011,1154`), so the read-side clearing was
+  redundant. Deleted the mutation; GET is now idempotent. Regression test
+  `t/market_show_web.t` renders twice and asserts persisted state untouched;
+  verified failing (4/15) before the fix, passing after. No JS/template/
+  route changes needed.
 
 - [ ] **P1.2 — Record real player count for season recaps.** **[verified]**
   `Model/SeasonRecord.pm:116-120` hardcodes `$seasonPlayers = 5` under a
