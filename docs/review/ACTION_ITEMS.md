@@ -1,0 +1,228 @@
+# ACTION_ITEMS — Prioritized Code Quality & Gameplay Plan
+
+**Date:** 2026-12-07
+**Basis:** `docs/review/` chunks 01–06 (baseline, test audit, architecture
+map, gameplay facts + verdict, latent bug hunt, process observations). Every
+item below traces to verified evidence in those documents.
+
+**How to read this:** P0 = unblocks everything else or is a verified live
+bug; P1 = high leverage, moderate effort; P2 = valuable but sequential or
+needs design decisions; P3 = cleanup. Items marked **[design]** need your
+approval as a plan before code (per AGENTS.md planning discipline); items
+marked **[verified]** have been confirmed in code this review.
+
+---
+
+## P0 — Restore truth to the feedback loop
+
+The suite is green but the HTTP layer has **zero CI coverage**: 22 of 31 web
+integration tests skip on GitHub Actions behind a hardcoded `skip_all`
+blamed on "flaky Mojo::Reactor::EV race conditions" (`t/lib/TestEnv.pm:12`).
+Nothing else on this list can be safely verified until this is fixed.
+
+- [ ] **P0.1 — Re-enable CI web tests via the Poll reactor.** **[verified]**
+  Full suite passes locally with `MOJO_REACTOR=Mojo::Reactor::Poll` forced
+  (76 files, 877 tests, 81 s). Steps: set the env in `TestEnv.pm` BEGIN and
+  in `.github/workflows/test.yml`; delete the 22 `plan skip_all` lines; run
+  CI. If tests fail there, those are real bugs/races the skips were hiding —
+  triage individually rather than re-skipping.
+  *Done when:* CI runs and passes (or fails with triaged, real failures) on
+  all 76 test files.
+
+- [ ] **P0.2 — Delete or rebuild `t/prospecting_events.t`.** **[verified]**
+  362 of 375 lines are unreachable after `done_testing()`/`__END__`; header
+  says "flaky and need rebuilding". Dead files train people to ignore the
+  suite. Delete now; rebuild only if prospecting events need coverage that
+  P0.1's revived tests don't provide.
+
+- [ ] **P0.3 — Fix `t/maintenance_backup.t` to test production code.**
+  **[verified]** It re-implements `_backup_data` inline and tests its own
+  copy ("Test the backup logic inline, same as Maintenance::_backup_data").
+  Point it at `MagicMountain::Maintenance::_backup_data` (or make the method
+  public and test that). As-is it provides zero protection.
+
+- [ ] **P0.4 — Quiet test logging and stop leaking secrets.** **[verified]**
+  No `MM_LOG_LEVEL` override in test mode; every run emits model save/load
+  debug spam and the first 16 chars of the session secret
+  (`MagicMountain.pm:369-372`). Set test log level to warn; delete or fully
+  mask the secrets log line.
+
+## P1 — Verified live bugs (small, surgical)
+
+- [ ] **P1.1 — GET must not mutate state: `Controller/Market.pm:28-36`.**
+  **[verified]** The market `show` GET clears `last_sale`/`last_message` and
+  saves — any reload, fragment re-render, or prefetch destroys the "last
+  sale" message before the player reads it; two tabs race each other. Make
+  consumption explicit (POST dismiss) or make the read non-destructive with
+  a seen-flag. Add a regression test that renders twice.
+
+- [ ] **P1.2 — Record real player count for season recaps.** **[verified]**
+  `Model/SeasonRecord.pm:116-120` hardcodes `$seasonPlayers = 5` under a
+  literal `# this is an existing bug` comment; rank tiers are wrong for any
+  player count ≠ 5 (hidden today only because default bot count = 5). Have
+  `SeasonFinalizer` compute `players_competing` (the comment already names
+  the fix) and use it.
+
+- [ ] **P1.3 — Fence bot actions against day rollover.** **[verified]**
+  Both force-close paths (deadline timer `Service/DailyMaintenance.pm:220`,
+  watchdog `Maintenance.pm:117-131`) roll over without reaping the bot
+  subprocess; bots can act on the daemon after the day/season changed.
+  Reap (waitpid with timeout) before `_rollover`, and/or reject bot actions
+  whose season-day predates the rollover.
+
+- [ ] **P1.4 — Fix or delete `Bot/SellPolicy.pm:6` `faction_loyalist`.**
+  **[verified]** Compares `$cust->{faction}` — a key that never exists
+  (customers carry `faction_id`; `Customer.pm` columns confirm). Broken in
+  either direction, and currently dead content (no profile selects it).
+  Decide: fix the key + wire a profile (pairs with gameplay D2), or delete.
+  Also root-cause `bin/check_loyalist_balance` returning all zeros before
+  trusting any of its output.
+
+- [ ] **P1.5 — `Activity/Prospecting.pm:119` upcycling instability quirk.**
+  **[verified]** Subtracts the full upcycling *skill level* from initial
+  instability instead of the effect-table value (table says 0 except L4), so
+  L1–L3 artifacts silently start 1/2/3 less unstable. Either fix to match
+  the table or document as intended and correct the docs.
+
+## P2 — Fix the bad abstractions (the user's core suspicion — confirmed)
+
+The pattern across chunks 03/04/05: **no single owner for a decision**, so
+each decision got reimplemented wherever it was first needed. Concretely:
+
+- [ ] **P2.1 — One owner for AP costs and availability rules.** **[verified]**
+  AP thresholds are hardcoded independently in `Navigation.pm:89-107`,
+  `Idle.pm:14-15`, `Suggestion.pm`, `Controller/Pawn.pm:36-44`,
+  `Controller/Shed.pm:33`; the three activity controllers each reimplement
+  `_activity_action` with **divergent guards** (Market.pm:87-121,
+  Prospecting.pm:71-104, Pawn.pm:64-96); and the AP default is split-brained
+  — config says 20 (`MagicMountain.pm:68`) while ~6 fallback sites say 15
+  (`Character.pm:41,51`, `DailyMaintenance.pm:30`, `SeasonManager.pm:81,168`,
+  `RandomEvents.pm:155`, `simulate.pm:138`). Move costs into the Action
+  definitions / a single Activity dispatch path; kill the `// 15` fallbacks;
+  add a test per guard so divergence fails loudly.
+
+- [ ] **P2.2 — Retire or complete `MagicMountain::Action`.** **[verified]**
+  12-line class declaring six fields; `requirements`, `executor`, `logger`,
+  `description` have zero usages; dispatch only consults transitions
+  membership. Either delete the dead fields or finish the eligibility
+  abstraction — a half-built action system is worse than none.
+
+- [ ] **P2.3 — Split `Activity/MarketVisit.pm` (1,248 lines).** **[verified]**
+  The repo's gravity well. `_do_sale` (:946-1211) contains two near-parallel
+  ~120-line sale paths duplicating scrap/score mutation, faction influence,
+  disposition recording, and transcript writes. Extract negotiation rules
+  into a service with the activity as thin dispatcher. **This is also the
+  prerequisite for gameplay D2** — you cannot safely rebalance an economy
+  whose rules live in one 1,248-line class.
+
+- [ ] **P2.4 — Pull controller overreach back into services.** **[verified]**
+  `Sessions.pm` (395 lines) holds auth policy incl. `_clear_nav_state`
+  mutating a character (:329); `Market.pm:40-45` maps irritation → portrait
+  moods and mutates customer state on GET; `Shed.pm:69-71,108-110` duplicates
+  a banned-trait loop; `Game.pm:38-53` re-resolves pending activity by raw
+  table switch; `Prospecting.pm:22-33` renders an inline HTML heredoc;
+  `SeasonRecord.pm:65-70` (a model) generates random event content;
+  `RandomEvents` effect handlers mutate live characters/seasons directly
+  (:116, :158, :213-216). Each is a small extraction; do them behind the
+  revived CI web tests (P0.1).
+
+- [ ] **P2.5 — View models for templates; no app access, no rand().**
+  **[verified]** `templates/pawn/broker.html.ep:15,30-34,43` reaches into
+  `$self->app->pawn->content_data`, picks flavor text with unseeded
+  `int(rand())` per render, and decides button visibility via
+  `has_banned_items()` — a game rule in a template. The pawn activity should
+  hand the template a finished view model (this exact leak was independently
+  found by the October `.arch-review` and never remediated).
+
+- [ ] **P2.6 — Table-access ban violations.** **[verified]** Direct
+  `delete $self->table` + `_saveTable` with an inline apology comment at
+  `Pressure.pm:52`; same pattern at `DailyMaintenance.pm:40`,
+  `SeasonFinalizer.pm:32`. Add proper model methods or a documented, tested
+  exception — and extend `t/architecture.t` to enforce mechanically.
+
+## P3 — Gameplay rework **[design — plan first]**
+
+Evidence: `04b-gameplay-synthesis.md`. The push loop's dominant policy is
+one sentence ("push until stage leaves stable, then stop") because collapse
+risk is exactly 0 inside the stable band and ≤14% until ratio ≈0.71; the
+market negotiation layer is dead content (89% send-away, 17% counter
+acceptance, stand_pat used once in 6 seasons); score spread is dominated by
+policy choice (~240 pts between profiles vs ~84 typical top-2 gap).
+
+- [ ] **P3.1 — Design proposal: push-loop tension (D1).** Give the stable
+  band risk or diminishing returns, or cost pushes. Testable with
+  `bin/run_sims` before committing content. Success criterion: no single
+  policy dominates; close-call rate rises.
+- [ ] **P3.2 — Design proposal: make negotiation reachable (D2).**
+  Faction loyalty on, match/non-match gap closed, budget revealed as a skill
+  reward. Depends on P2.3. Success criterion: counter acceptance and
+  stand_pat usage rise; send-away <50%.
+- [ ] **P3.3 — Content: choice events (D3).** The `resolve_event` machinery
+  is built and tested; zero content uses it. 3–4 choice events would add a
+  decision layer at near-zero code risk. Cheapest high-value gameplay item.
+- [ ] **P3.4 — (Optional, bigger) AP-per-push economy (D4).** Most invasive;
+  only with a full design proposal.
+
+## P4 — Test suite diet (do after P0/P2 land)
+
+- [ ] **P4.1 — Shared fixture builder (`TestWorld`).** 71/76 files create
+  tempdirs and re-derive the world; login boilerplate in 15+ web tests. One
+  builder (app + account + character + season) collapses the cost.
+- [ ] **P4.2 — Merge redundancy clusters.** Season lifecycle: 7 files →
+  2–3. Market visit: 5 → 2–3. Sessions/auth: 5 + boilerplate → 2–3. Shed/
+  decay: 4 → 2. Bot maintenance/rollover: 5 → 2.
+- [ ] **P4.3 — Ban internals access in tests.** ~90 call sites reach private
+  `_` methods, ~25 touch `->table` (AGENTS.md forbids both). Migrate to
+  public API or delete with the code they probe; enforce in
+  `t/architecture.t`.
+- [ ] **P4.4 — Replace statement-coverage theater with behavior gates.**
+  Keep 85% statement coverage as a floor if desired, but add: mutation
+  sampling on core economy modules (PawnCalculator, MarketVisit pricing,
+  Prospecting push math), and a CI-enforced rule that every historical bug
+  gets a regression test (start with P1.1/P1.2).
+- [ ] **P4.5 — Make the budget gate real.** Absolute target + per-file
+  timings committed; re-record baseline after the diet; fail (not warn) on
+  regression.
+
+## P5 — Process & docs
+
+- [ ] **P5.1 — CI enforces what the docs claim.** Add perlcritic,
+  verify-coverage (or a stated, deliberate reduction of it), and the test
+  budget to `.github/workflows/test.yml`. Today CI = prove + walkthrough
+  while AGENTS.md documents a much higher bar.
+- [ ] **P5.2 — Doc diet.** `GAME_ARCHITECTURE.md` is 128 KB; `docs/` has
+  three tone guides, three events docs, two dominance proposals, a drift
+  report overlapping the architecture doc, an empty `plans/`. For an
+  LLM-assisted workflow every oversized doc is a context tax. Target: one
+  mechanics doc, one architecture doc, one tuning doc; archive the rest.
+- [ ] **P5.3 — Fix doc drift on core constants.** POD says session timeout
+  60 / AP 15; code uses 30 / 20. `docs/TUNING.md` says skill costs 10/25/50;
+  code uses 100/250/500/1000. A stale tuning doc is worse than none.
+- [ ] **P5.4 — Review findings must land.** The October `.arch-review`
+  pipeline produced ~80 modules of findings and open questions, then stopped
+  at dry-run synthesis; nothing was tracked. Give every review a mandatory
+  action-item landing step (this document is the model).
+- [ ] **P5.5 — Housekeeping.** Root scratch files (`arch-violations.md`,
+  `scan_instructions.txt`, `howto-deligate.md`, `.pi/`) — commit, archive,
+  or gitignore deliberately.
+
+---
+
+## Suggested sequencing
+
+1. **P0.1–P0.4** (one session): revive CI web coverage, kill dead/broken
+   tests, quiet logging. Everything after this is verifiable.
+2. **P1.1–P1.5** (one session each): verified bugs with regression tests.
+3. **P2.1, P2.2, P2.5, P2.6** then **P2.3, P2.4**: abstractions in
+   dependency order (constants first since everything touches them;
+   MarketVisit split last since it's the biggest).
+4. **P3 design proposals** in parallel with P4 — you approve D1/D2/D3 as
+   plans, sims measure before content ships.
+5. **P4, P5** as capacity allows; P5.1 is cheap and should not wait.
+
+## What this review deliberately did NOT do
+
+- No code changes (investigation only; working tree untouched except
+  `docs/review/`).
+- No gameplay changes — D1–D4 are proposals awaiting your design decisions.
+- The `./data/` live directory was never touched; all sims ran in tempdirs.
