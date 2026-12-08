@@ -76,12 +76,27 @@ Nothing else on this list can be safely verified until this is fixed.
   verified failing (4/15) before the fix, passing after. No JS/template/
   route changes needed.
 
-- [ ] **P1.2 — Record real player count for season recaps.** **[verified]**
+- [x] **P1.2 — Record real player count for season recaps.** **[verified]**
   `Model/SeasonRecord.pm:116-120` hardcodes `$seasonPlayers = 5` under a
   literal `# this is an existing bug` comment; rank tiers are wrong for any
   player count ≠ 5 (hidden today only because default bot count = 5). Have
   `SeasonFinalizer` compute `players_competing` (the comment already names
   the fix) and use it.
+  **Done 2026-12-07:** `SeasonFinalizer` records
+  `story_highlights.players_competing` (= characters in the season, one
+  record per player); `build_season_report` uses it for the rank band.
+  Legacy records (pre-fix) fall back to counting the season's archived
+  records — the archive has exactly one row per competitor. Tests written
+  first and verified failing: `t/end_season.t` asserts the new highlight via
+  the production `end_season` command; `t/season_recap.t` adds rank-band
+  subtests (rank 6 of 8 renders MEETS EXPECTATIONS, not BELOW BASELINE;
+  legacy record derives its count). Bonus fix found by the new tests: the
+  fragmented market section passed a partial data hash, and
+  `market.html.ep` references `top_faction`/`influence` unconditionally —
+  Mojo::Template declares lexicals only for keys present at include time, so
+  the template failed strict compilation (500) whenever a season ended with
+  no faction influence. The section now always carries the complete data
+  contract.
 
 - [ ] **P1.3 — Fence bot actions against day rollover.** **[verified]**
   Both force-close paths (deadline timer `Service/DailyMaintenance.pm:220`,

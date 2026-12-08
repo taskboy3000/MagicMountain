@@ -110,6 +110,9 @@ is($alice_rec->getCol('skills_snapshot')->{prospecting}, 2, 'alice skill preserv
 is($alice_rec->getCol('faction_standing_snapshot')->{syndicate}, 3, 'alice standing preserved');
 
 my $hl = $alice_rec->getCol('story_highlights');
+is($hl->{players_competing}, 2, 'highlights: 2 players competing');
+is($bob_rec->getCol('story_highlights')->{players_competing}, 2,
+    'highlights: players_competing recorded for every player');
 is($hl->{total_sales}, 1, 'highlights: 1 sale');
 is($hl->{top_sale_value}, 60, 'highlights: top value 60');
 is($hl->{evolved_artifacts_sold}, 1, 'highlights: 1 evolved');

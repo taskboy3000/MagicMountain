@@ -1602,7 +1602,9 @@ in this order:
       standing, faction_sales, skills)
    b. Collect significant ArtifactDisposition records
    c. Build SeasonRecord (score, scrap, rank, standing snapshot, skills
-      snapshot, disposition summaries, narrative hooks, clearance_bonus)
+      snapshot, disposition summaries, narrative hooks, clearance_bonus,
+      players_competing — the count of characters that competed, used for
+      the recap rank bands)
    d. Store SeasonRecord (append-only, survives deletion)
 4. Verify ALL SeasonRecords are stored successfully
 5. Discard all ShedItems for this season (already liquidated in step 2)

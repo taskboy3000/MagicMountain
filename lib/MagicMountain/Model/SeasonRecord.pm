@@ -87,7 +87,16 @@ sub build_season_report ($self, $factions=[], $logger = undef) {
         push @$sections, {
             id      => 'market',
             variant => 'fragmented',
-            data    => { competing => $highlights->{factions_competing} // 0 },
+            data    => {
+                # Complete data contract: market.html.ep references
+                # top_faction/influence/competing regardless of variant, and
+                # Mojo::Template only declares lexicals for keys present at
+                # include time — a partial hash is a strict-mode compile
+                # error (500). Dominated variant carries the same keys.
+                top_faction => '',
+                influence   => $tfi,
+                competing   => $highlights->{factions_competing} // 0,
+            },
         };
     }
 
@@ -113,10 +122,12 @@ sub build_season_report ($self, $factions=[], $logger = undef) {
         };
     }
 
-    # this is an existing bug
-    # We want show the rank of the current player amoung all the current players
-    # We need SeasonFinalize to compute 'players_competing' 
-    my $seasonPlayers = 5;
+    # Rank band relative to the players who actually competed (P1.2 — was
+    # hardcoded 5, wrong for any other player count). SeasonFinalizer records
+    # players_competing in story_highlights; records finalized before the fix
+    # fall back to counting this season's archived records (one per player).
+    my $seasonPlayers = $highlights->{players_competing}
+        || $self->_archived_player_count;
     my $rank_var = $rank <= 1 ? 'top' : ($rank <= $seasonPlayers ? 'mid' : 'low');
     if (defined $logger) {
         $logger->({ type => 'report_section', section => 'rank', variant => $rank_var });
@@ -177,6 +188,19 @@ sub build_season_report ($self, $factions=[], $logger = undef) {
     }
 
     return ($sections, $standingRows);
+}
+
+# Fallback for records finalized before players_competing existed: count the
+# archived records for this season (SeasonFinalizer creates exactly one per
+# competing character). Returns 0 when the table is unavailable.
+sub _archived_player_count ($self) {
+    my $season_id = $self->getCol('season_id');
+    my $table = eval { $self->table } or return 0;
+    my $count = 0;
+    for my $row (values %$table) {
+        $count++ if ($row->{season_id} // '') eq ($season_id // '');
+    }
+    return $count;
 }
 
 1;

@@ -151,6 +151,71 @@ subtest 'specific season_id with no player record returns 204' => sub {
       ->status_is(204);
 };
 
+subtest 'rank band uses real player count (P1.2)' => sub {
+    my $dir = tempdir(CLEANUP => 1);
+    $ENV{MM_DATA_DIR} = $dir;
+
+    MagicMountain::Model::Season->new(file => "$dir/seasons.json")
+        ->create(id => 's_big', label => 'Big Season', status => 'archived', day => 30, length => 30)->save;
+
+    my $accts = MagicMountain::Model::Account->new(file => "$dir/accounts.json");
+    my $a = $accts->create(username => 'midpack');
+    $a->save;
+
+    my $recs = MagicMountain::Model::SeasonRecord->new(file => "$dir/season_records.json");
+    $recs->create(
+        season_id   => 's_big',
+        player_id   => $a->getCol('id'),
+        final_score => 90,
+        final_scrap => 10,
+        rank        => 6,
+        faction_standing_snapshot => {},
+        skills_snapshot          => {},
+        story_highlights         => { players_competing => 8 },
+    )->save;
+
+    my $t2 = TestEnv->create_app;
+    $t2->post_ok('/sessions', json => { displayName => 'midpack' })->status_is(200);
+    $t2->get_ok('/season/recap?_format=fragment');
+    $t2->status_is(200);
+    # 8 competitors, rank 6 => mid-pack. The old code hardcoded 5 players,
+    # so rank 6 fell into the BELOW BASELINE band.
+    $t2->content_like(qr/MEETS EXPECTATIONS/, 'rank 6 of 8 is mid-pack');
+    $t2->content_unlike(qr/BELOW BASELINE/, 'rank 6 of 8 is not below baseline');
+};
+
+subtest 'legacy record without players_competing derives count from archive (P1.2)' => sub {
+    my $dir = tempdir(CLEANUP => 1);
+    $ENV{MM_DATA_DIR} = $dir;
+
+    MagicMountain::Model::Season->new(file => "$dir/seasons.json")
+        ->create(id => 's_leg', label => 'Legacy Season', status => 'archived', day => 30, length => 30)->save;
+
+    my $accts = MagicMountain::Model::Account->new(file => "$dir/accounts.json");
+    my $a = $accts->create(username => 'vet');
+    $a->save;
+
+    my $recs = MagicMountain::Model::SeasonRecord->new(file => "$dir/season_records.json");
+    # Pre-fix record: no players_competing in highlights, rank 1 of 1.
+    $recs->create(
+        season_id   => 's_leg',
+        player_id   => $a->getCol('id'),
+        final_score => 40,
+        final_scrap => 5,
+        rank        => 1,
+        faction_standing_snapshot => {},
+        skills_snapshot          => {},
+        story_highlights         => { total_sales => 0 },
+    )->save;
+
+    my $t2 = TestEnv->create_app;
+    $t2->post_ok('/sessions', json => { displayName => 'vet' })->status_is(200);
+    $t2->get_ok('/season/recap?_format=fragment');
+    $t2->status_is(200);
+    # Derived count = 1 archived record for this season => rank 1 is top.
+    $t2->content_like(qr/TOP PERFORMER/, 'legacy record derives participant count');
+};
+
 subtest 'season archive on account tab' => sub {
     $t->get_ok('/account?_format=fragment')
       ->status_is(200)

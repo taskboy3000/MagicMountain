@@ -60,6 +60,10 @@ sub finalize ($self) {
         $highlights->{top_faction} = $faction_rank[0] if @faction_rank;
         $highlights->{top_faction_influence} = $faction_state->{$faction_rank[0]}{influence} if @faction_rank;
         $highlights->{factions_competing} = scalar @faction_rank;
+        # Real participant count for recap rank bands (P1.2; was hardcoded 5
+        # in SeasonRecord::build_season_report). One record per character,
+        # so @sorted IS the competing player count.
+        $highlights->{players_competing} = scalar @sorted;
         my $clr = int(($clearance{ $char_id } // 0) * 0.25);
         $highlights->{clearance_bonus} = $clr if $clr;
 
