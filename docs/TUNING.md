@@ -167,7 +167,7 @@ scrap). **Mechanical effects** are hardcoded:
 | 1 | Instability growth reduced by 1 (min 1) | `push`, line 214 |
 | 2 | Growth reduced by 2; value gain increased by 1 | `push`, lines 214, 243 |
 | 3 | Growth reduced by 3; value gain increased by 2; evolution_chance +0.02 | `push`, lines 214, 243, 234 |
-| 4 | Initial instability reduced by upcycling level; growth reduced by 4; value gain increased by 3 | `_apply_defaults`, line 102; `push` |
+| 4 | Initial instability reduced by 1 (effect-table value `initial_instability_reduction`, not the skill level — P1.5 fix); growth reduced by 4; value gain increased by 3 | `_apply_defaults`, line 121; `push` |
 
 ### Selling (`MarketVisit.pm` and `Prospecting.pm`)
 

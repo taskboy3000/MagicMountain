@@ -113,11 +113,27 @@ Nothing else on this list can be safely verified until this is fixed.
   Also root-cause `bin/check_loyalist_balance` returning all zeros before
   trusting any of its output.
 
-- [ ] **P1.5 — `Activity/Prospecting.pm:119` upcycling instability quirk.**
+- [x] **P1.5 — `Activity/Prospecting.pm:119` upcycling instability quirk.**
   **[verified]** Subtracts the full upcycling *skill level* from initial
   instability instead of the effect-table value (table says 0 except L4), so
   L1–L3 artifacts silently start 1/2/3 less unstable. Either fix to match
   the table or document as intended and correct the docs.
+  **Done 2026-12-07 — fixed to match the effect table.** Actual behavior
+  was narrower than the original write-up: the truthy guard on the table
+  value blocked L1–L3 entirely, so the only real deviation was L4, which
+  subtracted 4 instead of the table's 1. Failing test written first
+  (`t/activity_prospecting.t`: srand(4) → roll 5, asserts instability 4 =
+  5 − table value 1; old code gave 1), plus L1–L3 contract tests pinning
+  "no reduction below L4". Fix: subtract the effect-table value; dead
+  `$upcyc` var removed. **Conflict noted for veto:** `docs/TUNING.md:170`
+  had documented the buggy behavior ("initial instability reduced by
+  upcycling level") — corrected to match the table, since skills.yml is
+  the machine-readable contract the code reads, the L4 description says
+  only "reduces initial artifact instability", and the old code was
+  internally inconsistent (guarded on the table value, subtracted the
+  level). Gameplay impact: L4 upcycling artifacts now start up to 3
+  instability higher than before. If you'd rather keep −4 as intended,
+  revert the one-line fix and restore the old TUNING.md line.
 
 ## P2 — Fix the bad abstractions (the user's core suspicion — confirmed)
 

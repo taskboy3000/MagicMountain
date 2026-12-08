@@ -112,11 +112,13 @@ sub _decay_modifiers ($self, $artifact) {
 
 sub _apply_defaults ($self, $artifact, $char) {
     my $prosp = $char->getCol('skill_prospecting') // 0;
-    my $upcyc = $char->getCol('skill_upcycling')  // 0;
     my $upcyc_effects = $self->_upcycling_effects($char);
 
     my $rand_instability = int(rand(8));
-    $rand_instability -= $upcyc if ($upcyc_effects->{initial_instability_reduction} // 0);
+    # Subtract the effect-table value (skills.yml: 0 for L1-L3, 1 for L4),
+    # not the raw skill level (P1.5 — the old code guarded on the table
+    # value but subtracted $upcyc, so L4 cut 4 instead of 1).
+    $rand_instability -= ($upcyc_effects->{initial_instability_reduction} // 0);
     $rand_instability = 0 if $rand_instability < 0;
     $artifact->{instability} = ($artifact->{starting_instability} // 0) + $rand_instability;
 

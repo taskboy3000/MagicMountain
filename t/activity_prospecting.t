@@ -570,9 +570,43 @@ subtest 'upcycling skill 4 reduces initial instability in _apply_defaults' => su
     my $artifact = { %$spec };
     $p->_apply_defaults($artifact, $char);
 
-    # With skill_upcycling = 4, rand_instability = int(rand(8)) = 1 (srand(0)), then - 4 = -3, clamped to 0
-    # starting_instability is 0 for thermal_box_001, so total = 0 + 0
-    is($artifact->{instability}, 0, 'instability clamped to 0 with upcycling 4');
+    # With skill_upcycling = 4, rand_instability = int(rand(8)) = 1 (srand(0)),
+    # minus the effect-table value 1 = 0. starting_instability is 0 for
+    # thermal_box_001, so total = 0.
+    is($artifact->{instability}, 0, 'instability 0 with upcycling 4 (roll 1 - table value 1)');
+};
+
+subtest 'upcycling 4 reduces initial instability by the table value, not the skill level (P1.5)' => sub {
+    my $content_file = _make_content_file();
+    my $p            = _make_singleton($content_file);
+    my $char         = TestCharacter->new(action_points => 15, scrap => 0, score => 0, skill_upcycling => 4);
+
+    # skills.yml L4: initial_instability_reduction = 1. With srand(4),
+    # int(rand(8)) = 5, so the artifact must start at 5 - 1 = 4. The buggy
+    # code subtracted the full skill level instead (5 - 4 = 1).
+    srand(4);
+    my $spec = $p->_find_spec('thermal_box_001');
+    my $artifact = { %$spec };
+    $p->_apply_defaults($artifact, $char);
+
+    is($artifact->{instability}, 4, 'instability reduced by table value 1, not by level 4');
+};
+
+subtest 'upcycling below 4 leaves initial instability untouched (P1.5)' => sub {
+    # The effect table gives initial_instability_reduction = 0 for L1-L3;
+    # with srand(4) the raw roll is 5, and no level below 4 may change it.
+    for my $lvl (1 .. 3) {
+        my $content_file = _make_content_file();
+        my $p            = _make_singleton($content_file);
+        my $char         = TestCharacter->new(action_points => 15, scrap => 0, score => 0, skill_upcycling => $lvl);
+
+        srand(4);
+        my $spec = $p->_find_spec('thermal_box_001');
+        my $artifact = { %$spec };
+        $p->_apply_defaults($artifact, $char);
+
+        is($artifact->{instability}, 5, "upcycling $lvl leaves initial instability at the raw roll");
+    }
 };
 
 # ── Collapse edge cases ──────────────────────────────────────────────
