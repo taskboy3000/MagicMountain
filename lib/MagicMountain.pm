@@ -366,9 +366,9 @@ sub startup ($self) {
         $self->secrets($self->config->{secrets});
     }
 
-    $self->log->debug(sprintf("Secrets (%d): %s...",
+    # Log the secret COUNT only — never secret material (P0.4).
+    $self->log->debug(sprintf("Secrets configured: %d",
         scalar(@{ $self->config->{secrets} // [] }),
-        substr(($self->config->{secrets}[0] // ''), 0, 16),
     ));
     $self->sessions->cookie_name('mm_session');
     $self->sessions->default_expiration(86400);

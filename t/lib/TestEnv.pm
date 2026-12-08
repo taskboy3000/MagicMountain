@@ -9,10 +9,16 @@ use Test::Mojo;
 # than 'test' from within the test suite is impossible.
 BEGIN { $ENV{MOJO_MODE} = 'test' }
 
-# Web integration tests (Test::Mojo) are gated behind $ENV{GITHUB_ACTIONS}
-# to avoid flaky Mojo::Reactor::EV race conditions on CI. Add
-#   if ($ENV{GITHUB_ACTIONS}) { plan skip_all => 'reason'; }
-# to any new web test file that may fail nondeterministically in GitHub Actions.
+# Force the Poll reactor: Mojo::Reactor::EV was the source of nondeterministic
+# races in GitHub Actions (see docs/review/02b). Poll is deterministic and the
+# full suite passes with it. If a test fails nondeterministically, triage the
+# real cause — do not re-skip on CI.
+BEGIN { $ENV{MOJO_REACTOR} = 'Mojo::Reactor::Poll' }
+
+# Test runs stay quiet: model save/load debug spam drowns real output.
+# MM_LOG_LEVEL is honored by MagicMountain.pm; = (not //=) matches the
+# MOJO_MODE/MOJO_REACTOR policy above.
+BEGIN { $ENV{MM_LOG_LEVEL} = 'warn' }
 
 # Fixed seed for reproducible random sequences across test runs.
 # Individual tests may override this locally with local $ENV{MM_RAND_SEED}.

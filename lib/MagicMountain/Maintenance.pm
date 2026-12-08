@@ -57,7 +57,7 @@ sub compute_next_maintenance_window ($self, $timestamp = undef) {
     return $candidate;
 }
 
-sub _backup_data ($self) {
+sub backup_data ($self) {
     my $backup_dir = $self->app->dataDir . '/backups';
     my $ts = strftime('%Y%m%d_%H%M%S', gmtime);
     my $day_dir = "$backup_dir/" . strftime('%Y-%m-%d', gmtime);
@@ -88,7 +88,7 @@ sub _rollover ($self) {
     $self->bot_window_open(0);
     $self->bot_window_opened_at(0);
 
-    $self->_backup_data;
+    $self->backup_data;
 
     $self->in_maintenance(1);
     $self->app->log->debug("Daily maintenance rollover started");

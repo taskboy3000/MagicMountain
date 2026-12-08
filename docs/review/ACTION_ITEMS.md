@@ -20,7 +20,7 @@ integration tests skip on GitHub Actions behind a hardcoded `skip_all`
 blamed on "flaky Mojo::Reactor::EV race conditions" (`t/lib/TestEnv.pm:12`).
 Nothing else on this list can be safely verified until this is fixed.
 
-- [ ] **P0.1 — Re-enable CI web tests via the Poll reactor.** **[verified]**
+- [x] **P0.1 — Re-enable CI web tests via the Poll reactor.** **[verified]**
   Full suite passes locally with `MOJO_REACTOR=Mojo::Reactor::Poll` forced
   (76 files, 877 tests, 81 s). Steps: set the env in `TestEnv.pm` BEGIN and
   in `.github/workflows/test.yml`; delete the 22 `plan skip_all` lines; run
@@ -28,24 +28,36 @@ Nothing else on this list can be safely verified until this is fixed.
   triage individually rather than re-skipping.
   *Done when:* CI runs and passes (or fails with triaged, real failures) on
   all 76 test files.
+  **Done 2026-12-07:** Poll forced in `TestEnv.pm` BEGIN + CI workflow; all
+  22 skip blocks deleted; local suite green (75 files / 875 tests / 77 s —
+  one fewer file than the review's count because P0.2 deleted the dead
+  `prospecting_events.t`). CI confirmation on push.
 
-- [ ] **P0.2 — Delete or rebuild `t/prospecting_events.t`.** **[verified]**
+- [x] **P0.2 — Delete or rebuild `t/prospecting_events.t`.** **[verified]**
   362 of 375 lines are unreachable after `done_testing()`/`__END__`; header
   says "flaky and need rebuilding". Dead files train people to ignore the
   suite. Delete now; rebuild only if prospecting events need coverage that
   P0.1's revived tests don't provide.
+  **Done 2026-12-07:** deleted (recoverable from git history at
+  `b8cade7:t/prospecting_events.t` if a rebuild is ever wanted).
 
-- [ ] **P0.3 — Fix `t/maintenance_backup.t` to test production code.**
+- [x] **P0.3 — Fix `t/maintenance_backup.t` to test production code.**
   **[verified]** It re-implements `_backup_data` inline and tests its own
   copy ("Test the backup logic inline, same as Maintenance::_backup_data").
   Point it at `MagicMountain::Maintenance::_backup_data` (or make the method
   public and test that). As-is it provides zero protection.
+  **Done 2026-12-07:** method renamed public (`backup_data`; sole caller
+  `_rollover` updated); test rewritten against the production method
+  through a stub app, and the failure subtest now actually exercises the
+  production failure path (read-only day dir → assert warn, not die).
 
-- [ ] **P0.4 — Quiet test logging and stop leaking secrets.** **[verified]**
+- [x] **P0.4 — Quiet test logging and stop leaking secrets.** **[verified]**
   No `MM_LOG_LEVEL` override in test mode; every run emits model save/load
   debug spam and the first 16 chars of the session secret
   (`MagicMountain.pm:369-372`). Set test log level to warn; delete or fully
   mask the secrets log line.
+  **Done 2026-12-07:** `MM_LOG_LEVEL=warn` forced in `TestEnv.pm` BEGIN;
+  secrets log line reduced to count-only (no material, any level).
 
 ## P1 — Verified live bugs (small, surgical)
 

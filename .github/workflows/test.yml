@@ -20,6 +20,6 @@ jobs:
             libtest-exception-perl
           cpanm --installdeps --notest .
       - name: Run test suite
-        run: MOJO_MODE=test prove -l t
+        run: MOJO_MODE=test MOJO_REACTOR=Mojo::Reactor::Poll prove -l t
       - name: Run walkthrough
         run: perl bin/walkthrough
