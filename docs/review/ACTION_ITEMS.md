@@ -211,11 +211,24 @@ each decision got reimplemented wherever it was first needed. Concretely:
   (12 subtests): cost derivation, season modifiers, read/write boundary
   agreement, and per-guard rejection with no-orphan/no-AP-spend assertions.
 
-- [ ] **P2.2 — Retire or complete `MagicMountain::Action`.** **[verified]**
+- [x] **P2.2 — Retire or complete `MagicMountain::Action`.** **[verified]**
   12-line class declaring six fields; `requirements`, `executor`, `logger`,
   `description` have zero usages; dispatch only consults transitions
   membership. Either delete the dead fields or finish the eligibility
   abstraction — a half-built action system is worse than none.
+  **Done 2026-12-08 — retired the dead fields.** Zero-usage confirmed
+  across lib/, t/, and content/ (actions are built in code, never from
+  YAML). The class keeps `id` + `ap_cost` and is documented as the
+  transitions-table entry type — the single source of truth for action
+  identity and AP cost (which P2.1 gave real read-side consumers).
+  Completing the eligibility abstraction was rejected as speculative:
+  no caller needs `requirements` today, and if gameplay D3 ever wants
+  eligibility rules they get a deliberate design, not resurrected dead
+  fields. A header comment in Action.pm records the decision (including
+  the load-bearing stringification contract), and GAME_ARCHITECTURE.md §4
+  gains the missing Action row — plus a fix to the malformed
+  Helper::ActivityValueLabel row (misnamed; purpose text sat in the
+  "Must NEVER Hold" column).
 
 - [ ] **P2.3 — Split `Activity/MarketVisit.pm` (1,248 lines).** **[verified]**
   The repo's gravity well. `_do_sale` (:946-1211) contains two near-parallel

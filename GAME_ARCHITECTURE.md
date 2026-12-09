@@ -299,7 +299,8 @@ critical invariant — the "May Hold" column is implied by module name.
 | **Activity::MarketVisit** | Prospecting logic, artifact push math |
 | **Activity::Pawn** | MarketVisit logic, faction standing, normal bazaar customer state |
 | **Activity::BlackMarket (future state)** | MarketVisit logic, faction standing, normal bazaar customer state |
-| **Helper::ActivityValueLabel | View helper that shows pretty artifact value labels |
+| **Action** (transition-table entry) | Game logic, persistence, character data — pure value object: `id` + `ap_cost` only |
+| **Helper::ArtifactValueLabel** | Game logic, persistence, character data |
 | **Shed** (inventory manager) | Market, Faction objects, Account model |
 | **Model::Character** | Game math, artifact logic, state mutation outside of CRUD |
 | **Model::ShedItem** | Game logic, decay math, faction rules |
