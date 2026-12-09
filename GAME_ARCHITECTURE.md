@@ -296,7 +296,7 @@ critical invariant — the "May Hold" column is implied by module name.
 | **Controller::*** | Game logic, phase validation, artifact math, persistence orchestration |
 | **Activity (base)** | Game math, artifact knowledge, YAML content interpretation |
 | **Activity::Prospecting** | Market logic, Shed offers, other players' data |
-| **Activity::MarketVisit** | Prospecting logic, artifact push math |
+| **Activity::MarketVisit** | Prospecting logic, artifact push math, bazaar economy rules (multipliers, budgets, pricing, settlement — owned by `Service::Market`) |
 | **Activity::Pawn** | MarketVisit logic, faction standing, normal bazaar customer state |
 | **Activity::BlackMarket (future state)** | MarketVisit logic, faction standing, normal bazaar customer state |
 | **Action** (transition-table entry) | Game logic, persistence, character data — pure value object: `id` + `ap_cost` only |
@@ -318,6 +318,7 @@ critical invariant — the "May Hold" column is implied by module name.
 | **Maintenance** | Game math, artifact logic, character internals |
 | **Artifact** / **Customer** (view models) | Game logic, persistence |
 | **Content** (YAML helpers) | Model persistence, game rules, URL construction |
+| **Service::Market** | Persistence, character mutation, URL construction. Owns bazaar economy rules (customer build, budget, multipliers, pricing, settlement); computes and returns deltas — the caller applies them through model APIs. Takes `factions` explicitly (never `app->factions_data`). |
 | **Service::SkillTraining** | Game rules, view logic, URL construction |
 | **Service::Navigation** | Game rules, persistence, template rendering |
 | **Service::SeasonManager** | — |
@@ -1102,7 +1103,8 @@ factions and sitting on inventory.
 
 #### Application
 
-The `_dynamic_multiplier` method in MarketVisit computes the effective
+`Service::Market`'s `dynamic_multiplier` (still reachable via the thin
+`MarketVisit::_dynamic_multiplier` wrapper) computes the effective
 multiplier as:
 
 ```
@@ -1963,8 +1965,9 @@ issuance. Content-only — loaded by the Commission System when implemented.
 
 **negotiation_reactions.yml**: Per-faction flavor text for market visit
 outcomes (match, settle, mismatch, storm_off, counter, `mood_*`).
-*Tone:* faction voice (§7.3). Loaded lazily by `MarketVisit::_reactions` on
-first offer. Falls back to generic text if no faction entry exists. A planned
+*Tone:* faction voice (§7.3). Loaded by the MarketVisit activity from the app's
+`negotiation_reactions` helper on first offer. Falls back to generic text if no
+faction entry exists. A planned
 `arrival:` category will provide the in-character greeting surfaced by
 `Market#begin` (§13.3, §7.3).
 

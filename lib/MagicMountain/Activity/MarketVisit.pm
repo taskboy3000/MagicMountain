@@ -3,6 +3,7 @@ use Modern::Perl;
 use Mojo::Base 'MagicMountain::Activity', '-signatures';
 
 use MagicMountain::Action;
+use MagicMountain::Service::Market;
 
 # ── Transition table ────────────────────────────────────────────────
 
@@ -16,166 +17,26 @@ has transitions => sub {
 
 has _activity_type => sub { 'market_visit' };
 
+# ── Rules ownership ─────────────────────────────────────────────────
+# Every bazaar economy rule lives in MagicMountain::Service::Market
+# (P2.3 split): who shows up, what they pay, and what a sale does to
+# the world. This class keeps what an activity owns — phases, AP,
+# persistence, and transcript writes. The service computes and returns
+# deltas; this class applies them through model APIs.
+
+has rules => sub ($self) {
+    MagicMountain::Service::Market->new(
+        app      => $self->app,
+        factions => $self->content_data->{factions} // [],
+    );
+};
+
 # ── Construction ──────────────────────────────────────────────────
 
 sub create ($self, %params) {
     $params{type}  //= 'market_visit';
     $params{phase} //= 'idle';
     return $self->SUPER::create(%params);
-}
-
-# ── Faction helpers ─────────────────────────────────────────────────
-
-sub _factions ($self) {
-    return $self->content_data->{factions} // [];
-}
-
-sub _weighted_faction ($self, $char) {
-    my $factions = $self->_factions;
-    if (!$self->app->config->{market_faction_loyalty}) {
-        return $factions->[int(rand(scalar @$factions))];
-    }
-    my $standing = $char->getCol('standing') // {};
-    my $snubs    = $char->getCol('faction_snubs') // {};
-
-    my $total = 0;
-    my @weights;
-    for my $f (@$factions) {
-        my $eff_standing = $standing->{$f->{id}} // 0;
-        $eff_standing = 10 if $eff_standing > 10;
-        my $w = 1.0 + ($eff_standing * 0.25);
-        $w -= ($snubs->{$f->{id}} // 0) * 0.25;
-        $w = 0.2 if $w < 0.2;
-        push @weights, { faction => $f, weight => $w };
-        $total += $w;
-    }
-
-    my $roll = rand($total);
-    my $cumulative = 0;
-    for my $entry (@weights) {
-        $cumulative += $entry->{weight};
-        return $entry->{faction} if $roll < $cumulative;
-    }
-    return $factions->[0];
-}
-
-sub _pick_behaviors ($self, $faction, $climate_biases = undef) {
-    my $interests = $faction->{interests} // [];
-    my $count = 1 + int(rand(scalar @$interests > 1 ? 3 : 1));
-    my @pool;
-    if ($climate_biases && keys %$climate_biases) {
-        my %seen;
-        for my $t (sort keys %$climate_biases) { $seen{$t} = 1; push @pool, $t; }
-        for my $t (@$interests) { push @pool, $t unless $seen{$t}++; }
-    } else {
-        @pool = @$interests;
-    }
-    $count = scalar @pool if $count > scalar @pool;
-    my @picked;
-    for (1 .. $count) {
-        last unless @pool;
-        my $idx = int(rand(scalar @pool));
-        push @picked, splice(@pool, $idx, 1);
-    }
-    return \@picked;
-}
-
-# ── Faction lookup ─────────────────────────────────────────────────────
-
-sub _faction_by_id ($self, $faction_id) {
-    my $factions = $self->_factions;
-    for my $f (@$factions) {
-        return $f if $f->{id} eq $faction_id;
-    }
-    return;
-}
-
-# ── Market dynamics ──────────────────────────────────────────────────
-
-sub _dynamic_multiplier ($self, $season, $faction_id, $behaviors, $saturation_floor = undef) {
-    my $faction = $self->_faction_by_id($faction_id) or return 1.0;
-    my $fs      = $season->getCol('faction_state') // {};
-    my $fdata   = $fs->{$faction_id};
-
-    my $mult = $faction->{base_multiplier} // 1.0;
-    return $mult unless $fdata;
-
-    my $intake       = $fdata->{intake_by_trait} // {};
-    my $sat_rate     = $self->app->config->{market_trait_saturation_rate} // 0.02;
-    my $max_discount = $self->app->config->{market_max_saturation_discount} // 0.50;
-    my $total_discount = 0;
-    for my $trait (@$behaviors) {
-        $total_discount += $sat_rate * ($intake->{$trait} // 0);
-    }
-    $total_discount = $max_discount if $total_discount > $max_discount;
-    my $sat_factor = 1 - $total_discount;
-    # Pressure saturation floor: one-way clamp downward (Corner the Market).
-    # If set, the saturation factor is reduced to the floor, never raised.
-    $sat_factor = $saturation_floor
-        if defined $saturation_floor && $sat_factor > $saturation_floor;
-    $mult *= $sat_factor;
-
-    if ($self->app->can('dominance_service') && (my $season = $self->app->active_season)) {
-        my $dom = $self->app->dominance_service;
-        if ($dom->saturation_floor_active($season, $faction_id, $behaviors->[0] // '')) {
-            $mult = $faction->{base_multiplier} if $mult < $faction->{base_multiplier};
-        }
-    }
-
-    my $daily_intake  = $fdata->{daily_intake} // 0;
-    my $appetite_base = $faction->{daily_appetite_base} // 3;
-    if ($self->app->can('dominance_service') && (my $aseason = $self->app->active_season)) {
-        $appetite_base += $self->app->dominance_service->appetite_delta($aseason);
-    }
-    $appetite_base = 1 if $appetite_base < 1;
-    if ($daily_intake >= $appetite_base) {
-        $mult *= ($self->app->config->{market_post_appetite_penalty} // 0.50);
-    }
-
-    my $days_idle        = $fdata->{days_since_purchase} // 0;
-    my $desperation_days = $faction->{desperation_days} // 3;
-    if ($days_idle >= $desperation_days) {
-        $mult *= ($self->app->config->{market_desperation_bonus} // 1.30);
-    }
-
-    return $mult;
-}
-
-# ── Loyalty bonus ────────────────────────────────────────────────────
-
-sub _apply_loyalty_bonus ($self, $char, $faction_id, $offer_value) {
-    my $sales = $char->getCol('faction_sales') // {};
-    return ($sales->{$faction_id} // 0) >= 3
-        ? int($offer_value * 1.05)
-        : $offer_value;
-}
-
-# ── Narrative reactions ───────────────────────────────────────────────
-
-sub _pick_reaction ($self, $faction_id, $outcome, %params) {
-    my $reactions = $self->app->negotiation_reactions // {};
-    my $msgs = $reactions->{$faction_id}{$outcome} or return;
-    my $text = $msgs->[ int(rand(scalar @$msgs)) ] or return;
-    $text =~ s!\{(\w+)\}!$params{$1} // "{$1}"!ge;
-    return $text;
-}
-
-# ── Stand-pat helpers ──────────────────────────────────────────────
-
-sub _stand_pat_chance ($self, $char, $customer) {
-    my $sell     = $char->getCol('skill_selling') // 0;
-    my $standing = $char->getCol('standing') // {};
-    my $std_pct  = $standing->{$customer->{faction_id}} // 0;
-    my $chance   = 0.30 + ($sell * 0.15) + ($std_pct * 0.02);
-    $chance = 0.85 if $chance > 0.85;
-    return $chance;
-}
-
-sub _resolve_bucket ($self, $chance) {
-    my $eps = 1e-10;
-    return 'high'   if $chance >= 0.65 - $eps;
-    return 'medium' if $chance >= 0.45 - $eps;
-    return 'low';
 }
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -193,7 +54,7 @@ sub begin ($self, $char, %params) {
     die "no items in shed" unless @$shed_items;
 
     # Pick faction before event check so customer context is available
-    my $faction = $self->_weighted_faction($char);
+    my $faction = $self->rules->weighted_faction($char);
 
     # Check for random event FIRST — replaces the market visit
     if ($self->app->can('random_events')) {
@@ -262,7 +123,7 @@ sub begin ($self, $char, %params) {
         if ($top_faction && $top_count >= 2) {
             my $visits_since = $char->getCol('loyalty_visits_since') // 0;
             if ($faction->{id} ne $top_faction && $visits_since >= 3) {
-                $faction = $self->_faction_by_id($top_faction) // $faction;
+                $faction = $self->rules->faction_by_id($top_faction) // $faction;
                 $visits_since = 0;
             } elsif ($faction->{id} eq $top_faction) {
                 $visits_since = 0;
@@ -275,76 +136,49 @@ sub begin ($self, $char, %params) {
     }
     # ────────────────────────────────────────────────────────────────
 
-    my $standing = $char->getCol('standing') // {};
-    my $mult_bonus = ($standing->{$faction->{id}} // 0) * 0.05;
     my $sell = $char->getCol('skill_selling') // 0;
 
-    my $base_budget = 30 + int(rand(30));
-    my $standing_bonus = ($standing->{$faction->{id}} // 0) * 5;
-    my $soft_budget = $base_budget + $standing_bonus;
-    my $sales_to_faction = ($faction_sales->{$faction->{id}} // 0);
+    # RNG-order contract (seeded tests depend on it): the budget draw
+    # happens BEFORE the portrait draw, matching the pre-split order.
+    my $base_budget = $self->rules->roll_base_budget();
+
     my $portrait_id;
     if (eval { $self->app->customer_portraits; 1 }) {
         my $portraits = $self->app->customer_portraits;
         $portrait_id = @$portraits ? $portraits->[rand @$portraits] : undef;
     }
-    # ── Climate trait biases (extracted before customer struct) ─────
-    my $climate_biases = {};
+
+    # ── Faction climate (dominance) effects — consumed here, applied
+    #    as plain numbers by the rules' customer build ──────────────
+    my %climate;
     if ($self->app->can('dominance_service') && (my $season = $self->app->active_season)) {
         my $dom = $self->app->dominance_service;
-        my $biases = $dom->buyer_trait_biases($season);
-        $climate_biases = $biases if keys %$biases;
-
-        $soft_budget += $dom->budget_delta($season);
+        $climate{climate_biases}     = $dom->buyer_trait_biases($season);
+        $climate{budget_delta}       = $dom->budget_delta($season);
+        $climate{patience_delta}     = $dom->patience_delta($season);
+        $climate{mood_delta}         = $dom->mood_delta($season);
+        $climate{dominant_faction_id} = $dom->dominant_faction($season);
     }
-
-    my $customer = {
-        faction_id          => $faction->{id},
-        faction_name        => $faction->{name},
-        disposition         => $faction->{disposition},
-        portrait_id         => $portrait_id,
-        desired_behaviors   => $self->_pick_behaviors($faction, $climate_biases),
-        base_multiplier     => ($faction->{base_multiplier} // 1.0) + $mult_bonus,
-        offer_value         => undef,
-        irritation          => int(rand(4)),
-        irritation_threshold => 4,
-        settle_chance       => $faction->{settle_chance} // 0.15,
-        soft_budget         => $soft_budget,
-        absolute_budget     => int($soft_budget * 1.2),
-        spent_so_far        => 0,
-        loyalty_free_mismatches => $sales_to_faction >= 1 ? 1 : 0,
-        (keys %$climate_biases ? (climate_trait_biases => $climate_biases) : ()),
-    };
-
-    # ── Faction climate: patience delta for dominant faction ────────
-    if (keys %$climate_biases) {
-        my $season = $self->app->active_season;
-        my $dom = $self->app->dominance_service;
-        if ($customer->{faction_id} eq ($dom->dominant_faction($season) // '')) {
-            $customer->{irritation_threshold} += $dom->patience_delta($season);
-        }
-    }
-    # ── Faction climate: mood delta (market-wide) ─────────────────
-    if ($self->app->can('dominance_service') && (my $mseason = $self->app->active_season)) {
-        my $mdom = $self->app->dominance_service;
-        $customer->{irritation} -= $mdom->mood_delta($mseason);
-        $customer->{irritation} = 0 if $customer->{irritation} < 0;
-    }
-    # ────────────────────────────────────────────────────────────────
 
     # ── Rival Pressure: consume effects that fire on visit begin ────
     my $pvp = $self->app->can('pvp_service') ? $self->app->pvp_service : undef;
     if ($pvp) {
         my $eff_t = $pvp->consume_target_effects(
-            $char->getCol('id'), $customer->{faction_id}, 'on_begin');
+            $char->getCol('id'), $faction->{id}, 'on_begin');
         my $eff_a = $pvp->consume_attacker_splashbacks(
-            $char->getCol('id'), $customer->{faction_id}, 'on_begin');
-        $customer->{irritation} = $eff_t->{irritation_floor} // $eff_a->{irritation_floor}
-            // $customer->{irritation};
-        $customer->{absolute_budget} = int($customer->{absolute_budget}
-            * ($eff_t->{budget_ratio} // $eff_a->{budget_ratio} // 1.0));
+            $char->getCol('id'), $faction->{id}, 'on_begin');
+        $climate{irritation_floor} = $eff_t->{irritation_floor} // $eff_a->{irritation_floor};
+        $climate{budget_ratio} = $eff_t->{budget_ratio} // $eff_a->{budget_ratio} // 1.0;
     }
     # ────────────────────────────────────────────────────────────────
+
+    my $customer = $self->rules->build_customer(
+        faction     => $faction,
+        char        => $char,
+        portrait_id => $portrait_id,
+        base_budget => $base_budget,
+        %climate,
+    );
 
     $char->setCol('action_points', $char->getCol('action_points') - $self->{_current_action}->ap_cost);
     $self->customer($customer);
@@ -396,20 +230,14 @@ sub offer ($self, $char, %params) {
         my $counter_value = $customer->{pending_counter}{value};
         $customer->{pending_counter} = undef;
         $self->customer($customer);
-        my $item = $self->app->shed->get($shed_item_id);
-        die "shed item not found" unless $item;
-        die "shed item belongs to another character"
-            unless $item->getCol('char_id') eq $char->getCol('id');
+        my $item = $self->_owned_item($char, $shed_item_id);
         return $self->_do_sale($char, $item, $counter_value, 'counter');
     }
 
     # Clear any pending counter for a different item
     $customer->{pending_counter} = undef;
 
-    my $item = $self->app->shed->get($shed_item_id);
-    die "shed item not found" unless $item;
-    die "shed item belongs to another character"
-        unless $item->getCol('char_id') eq $char->getCol('id');
+    my $item = $self->_owned_item($char, $shed_item_id);
 
     my $intersect = 0;
     for my $behavior (@{ $item->getCol('behaviors') // [] }) {
@@ -420,62 +248,40 @@ sub offer ($self, $char, %params) {
     }
 
     # ── Banned trait check (dominant faction refuses restricted goods) ──
-    my $season_bm = $self->app->active_season;
-    if ($season_bm && $self->app->can('dominance_service')) {
-        my $climate = $season_bm->getCol('faction_climate') // {};
-        my @banned = @{ $climate->{banned_traits} // [] };
-        if (@banned) {
-            my $item_behaviors = $item->getCol('behaviors') // [];
-            for my $bt (@banned) {
-                if (grep { $_ eq $bt } @$item_behaviors) {
-                    my $narrative = sprintf("%s examines the item and shakes their head. 'We do not handle that class of object. Try a less... visible market.'", $customer->{faction_name});
-                    return {
-                        view => {
-                            ok      => 1,
-                            result  => 'refused',
-                            reason  => 'banned_trait',
-                            message => $narrative,
-                            player  => $self->_player_snapshot($char),
-                        },
-                    };
-                }
-            }
+    if ($self->app->can('dominance_service')) {
+        my $banned = $self->rules->banned_trait_match(
+            $self->app->active_season, $item->getCol('behaviors') // []);
+        if ($banned) {
+            my $narrative = sprintf("%s examines the item and shakes their head. 'We do not handle that class of object. Try a less... visible market.'", $customer->{faction_name});
+            return {
+                view => {
+                    ok      => 1,
+                    result  => 'refused',
+                    reason  => 'banned_trait',
+                    message => $narrative,
+                    player  => $self->_player_snapshot($char),
+                },
+            };
         }
     }
 
-    my $decayed  = $item->getCol('decayed_value') // $item->getCol('original_value') // 0;
-    my $sell     = $char->getCol('skill_selling') // 0;
-    my $season   = $self->app->active_season;
-    # PvP: consume on_sale effects and pass saturation floor to multiplier.
-    my $pvp = $self->app->can('pvp_service') ? $self->app->pvp_service : undef;
-    my $sat_floor;
-    if ($pvp) {
-        my $eff = $pvp->consume_target_effects(
-            $char->getCol('id'), $customer->{faction_id}, 'on_sale');
-        my $spl = $pvp->consume_attacker_splashbacks(
-            $char->getCol('id'), $customer->{faction_id}, 'on_sale');
-        # Take the worse of the two (one-way clamp downward per §17 #13)
-        $sat_floor = ($eff->{saturation_floor} // 1.0);
-        my $s = $spl->{saturation_floor} // 1.0;
-        $sat_floor = $s if $s < $sat_floor;
-    }
+    my $decayed = $item->getCol('decayed_value') // $item->getCol('original_value') // 0;
+    my $sell    = $char->getCol('skill_selling') // 0;
+    my $season  = $self->app->active_season;
+
+    # PvP saturation floors (one-way clamp downward, §17 #13): take the
+    # worse of target effect and attacker splashback.
+    my $sat_floor = $self->_sale_saturation_floor($char, $customer);
     my $dyn_mult = $season
-        ? $self->_dynamic_multiplier($season, $customer->{faction_id}, $item->getCol('behaviors') // [], $sat_floor)
+        ? $self->rules->dynamic_multiplier($season, $customer->{faction_id}, $item->getCol('behaviors') // [], $sat_floor)
         : ($customer->{base_multiplier} // 1.0);
-    my $offer_value;
 
     if ($intersect) {
-        my $match_mult = $sell >= 3 ? 1.4 : 1.2;
-        my $base_match = $match_mult;
-        if ($customer->{climate_trait_biases}) {
-            for my $b (@{ $item->getCol('behaviors') // [] }) {
-                $match_mult *= (1 + ($customer->{climate_trait_biases}->{$b} // 0));
-            }
-        }
-        $customer->{climate_premium_pct} = $match_mult > $base_match
-            ? int(($match_mult / $base_match - 1) * 100 + 0.5) : 0;
-        $offer_value = int($decayed * $dyn_mult * $match_mult);
-        $offer_value = $self->_apply_loyalty_bonus($char, $customer->{faction_id}, $offer_value);
+        my ($match_mult, $premium_pct) = $self->rules->match_pricing(
+            $sell, $customer->{climate_trait_biases}, $item->getCol('behaviors') // []);
+        $customer->{climate_premium_pct} = $premium_pct;
+        my $offer_value = $self->rules->loyalty_bonus(
+            $char, $customer->{faction_id}, int($decayed * $dyn_mult * $match_mult));
         my $narrative = $self->_pick_reaction($customer->{faction_id}, 'match',
             item_id => $item->getCol('artifact_id'), value => $offer_value,
         ) // sprintf("%s offers %d scrap for the item. Match!", $customer->{faction_name}, $offer_value);
@@ -489,196 +295,139 @@ sub offer ($self, $char, %params) {
             narrative     => $narrative,
         });
         return $self->_do_sale($char, $item, $offer_value, 'match');
-    } else {
-        $offer_value = int($decayed * $dyn_mult * 0.5);
+    }
 
-        my $settle_chance = $customer->{settle_chance} // 0.15;
-        if (rand() < $settle_chance) {
-            $offer_value = $self->_apply_loyalty_bonus($char, $customer->{faction_id}, $offer_value);
-            my $narrative = $self->_pick_reaction($customer->{faction_id}, 'settle',
-                item_id => $item->getCol('artifact_id'), value => $offer_value,
-            ) // sprintf("%s shrugs and accepts %d scrap.", $customer->{faction_name}, $offer_value);
-            $self->_log_event($char, {
-                type          => 'offer',
-                shed_item_id  => $shed_item_id,
-                faction_id    => $customer->{faction_id},
-                match         => 0,
-                settle        => 1,
-                offered_value => $offer_value,
-                accepted      => 1,
-                narrative     => $narrative,
-            });
-            return $self->_do_sale($char, $item, $offer_value, 'settle');
-        }
+    # ── Mismatch ────────────────────────────────────────────────────
+    my $offer_value = $self->rules->settle_value($decayed, $dyn_mult);
 
-        # ── Counter-offer (haggle) ────────────────────────────────
-        if ($self->app->can('config') && $self->app->config->{market_counter_offers}) {
-            my $standing = $char->getCol('standing') // {};
-            my $counter_pct = 0.75;
-            $counter_pct = 0.80 if $sell >= 2;
-            $counter_pct += ($standing->{$customer->{faction_id}} // 0) * 0.01;
-            $counter_pct = 0.95 if $counter_pct > 0.95;
-
-            my $counter_value = int($decayed * $dyn_mult * $counter_pct);
-
-            # Cap the counter at the customer's remaining budget
-            my $remaining = ($customer->{absolute_budget} // 999999) - ($customer->{spent_so_far} // 0);
-            my $was_capped = $counter_value > $remaining;
-            $counter_value = $remaining if $was_capped;
-
-            # ── Floor: never below the settle price (50%) ──────────
-            my $settle_floor = int($decayed * $dyn_mult * 0.50);
-            $counter_value = $settle_floor if $counter_value < $settle_floor;
-
-            # ── Budget exhausted: can't offer a 0-scrap counter ──
-            if ($remaining <= 0) {
-                my $narrative = sprintf("%s taps their empty purse. \"That's all I've got for today.\"",
-                    $customer->{faction_name});
-                $char->setCol('result', {
-                    outcome      => 'maxed_out',
-                    icon         => 'STAR',
-                    outcome_text => 'Sale Maxed Out!',
-                    total        => $customer->{spent_so_far},
-                    message      => sprintf('Congratulations! The customer spent %d scrap in total!', $customer->{spent_so_far}),
-                });
-                $char->setCol('current_view', 'result');
-                $self->phase('idle');
-                $self->customer(undef);
-                $self->delete;
-                $char->setCol('pending_activity_id', undef);
-                $char->save;
-                $self->_log_event($char, {
-                    type          => 'budget_exhausted',
-                    shed_item_id  => $shed_item_id,
-                    faction_id    => $customer->{faction_id},
-                    remaining     => $remaining,
-                    narrative     => $narrative,
-                });
-                return {
-                    view => {
-                        ok      => 1,
-                        result  => 'maxed_out',
-                        message => $narrative,
-                        player  => $self->_player_snapshot($char),
-                    },
-                };
-            }
-
-            $customer->{pending_counter} = { value => $counter_value, item_id => $shed_item_id };
-            $customer->{last_message} = undef;
-            $self->customer($customer);
-            $self->save;
-
-            my $narrative;
-            if ($was_capped) {
-                my @budget_hints = (
-                    sprintf("%s counts out %d scrap, eyeing their dwindling purse.", $customer->{faction_name}, $counter_value),
-                    sprintf("\"I can only offer %d,\" %s says, patting a thin wallet.", $counter_value, $customer->{faction_name}),
-                    sprintf("%s rummages for coins. \"Best I can do is %d scrap.\"", $customer->{faction_name}, $counter_value),
-                );
-                $narrative = $budget_hints[int(rand(scalar @budget_hints))];
-            } else {
-                $narrative = $self->_pick_reaction($customer->{faction_id}, 'counter',
-                    item_id => $item->getCol('artifact_id'), value => $counter_value,
-                ) // sprintf("%s considers your offer. \"How about %d scrap?\"", $customer->{faction_name}, $counter_value);
-            }
-
-            my $resolve = $self->_resolve_bucket($self->_stand_pat_chance($char, $customer));
-            $customer->{resolve} = $resolve;
-
-            $self->_log_event($char, {
-                type          => 'counter_offer',
-                shed_item_id  => $shed_item_id,
-                faction_id    => $customer->{faction_id},
-                offered_value => $counter_value,
-                narrative     => $narrative,
-            });
-
-            return {
-                view => {
-                    ok            => 1,
-                    result        => 'counter_offer',
-                    counter_value => $counter_value,
-                    irritation    => $customer->{irritation},
-                    resolve       => $resolve,
-                    message       => $narrative,
-                    player        => $self->_player_snapshot($char),
-                },
-            };
-        }
-
-        # ── No counter-offers: existing behavior ──────────────────
-        if ($customer->{loyalty_free_mismatches} && $customer->{loyalty_free_mismatches} > 0) {
-            $customer->{loyalty_free_mismatches}--;
-        } else {
-            my $irritation_gain = 1;
-            $irritation_gain = 0 if $sell >= 2;
-            $customer->{irritation} += $irritation_gain;
-        }
-
-        if ($customer->{irritation} >= $customer->{irritation_threshold}) {
-            my $narrative = $self->_pick_reaction($customer->{faction_id}, 'storm_off',
-                item_id => $item->getCol('artifact_id'), value => $offer_value,
-            ) // sprintf("%s storms off in frustration.", $customer->{faction_name});
-            $self->_log_event($char, {
-                type          => 'offer',
-                shed_item_id  => $shed_item_id,
-                faction_id    => $customer->{faction_id},
-                match         => 0,
-                offered_value => $offer_value,
-                accepted      => 0,
-                irritation    => $customer->{irritation},
-                narrative     => $narrative,
-            });
-            $char->setCol('result', {
-                outcome      => 'customer_left',
-                icon         => 'ALERT',
-                outcome_text => 'Customer Stormed Off',
-                message      => $narrative,
-                item_name    => $item->getCol('artifact_id'),
-            });
-            $char->setCol('current_view', 'result');
-            $self->phase('idle');
-            $self->customer(undef);
-            $self->delete;
-            $char->setCol('pending_activity_id', undef);
-            $char->save;
-            return {
-                view => {
-                    ok      => 1,
-                    result  => 'customer_left',
-                    message => $narrative,
-                    player  => $self->_player_snapshot($char),
-                },
-            };
-        }
-
-        my $narrative = $self->_pick_reaction($customer->{faction_id}, 'mismatch',
+    my $settle_chance = $customer->{settle_chance} // 0.15;
+    if (rand() < $settle_chance) {
+        $offer_value = $self->rules->loyalty_bonus($char, $customer->{faction_id}, $offer_value);
+        my $narrative = $self->_pick_reaction($customer->{faction_id}, 'settle',
             item_id => $item->getCol('artifact_id'), value => $offer_value,
-        ) // sprintf("%s frowns but gestures for you to try another item.", $customer->{faction_name});
+        ) // sprintf("%s shrugs and accepts %d scrap.", $customer->{faction_name}, $offer_value);
         $self->_log_event($char, {
             type          => 'offer',
             shed_item_id  => $shed_item_id,
             faction_id    => $customer->{faction_id},
             match         => 0,
+            settle        => 1,
             offered_value => $offer_value,
-            accepted      => 0,
-            irritation    => $customer->{irritation},
+            accepted      => 1,
             narrative     => $narrative,
         });
-        $customer->{last_message} = $narrative;
+        return $self->_do_sale($char, $item, $offer_value, 'settle');
+    }
+
+    # ── Counter-offer (haggle) ──────────────────────────────────────
+    if ($self->app->can('config') && $self->app->config->{market_counter_offers}) {
+        my $standing = $char->getCol('standing') // {};
+        my $remaining = ($customer->{absolute_budget} // 999999) - ($customer->{spent_so_far} // 0);
+        my $priced = $self->rules->counter_pricing(
+            decayed => $decayed, dyn_mult => $dyn_mult,
+            sell => $sell, standing_pct => ($standing->{$customer->{faction_id}} // 0),
+            remaining => $remaining,
+        );
+        my $counter_value = $priced->{value};
+
+        # ── Budget exhausted: can't offer a 0-scrap counter ──
+        if ($remaining <= 0) {
+            return $self->_end_visit_maxed_out($char, $item, $customer,
+                narrative => sprintf("%s taps their empty purse. \"That's all I've got for today.\"",
+                    $customer->{faction_name}),
+                transcript => {
+                    type          => 'budget_exhausted',
+                    shed_item_id  => $shed_item_id,
+                    faction_id    => $customer->{faction_id},
+                    remaining     => $remaining,
+                    narrative     => undef,   # set below from narrative
+                },
+            );
+        }
+
+        $customer->{pending_counter} = { value => $counter_value, item_id => $shed_item_id };
+        $customer->{last_message} = undef;
         $self->customer($customer);
         $self->save;
+
+        my $narrative;
+        if ($priced->{was_capped}) {
+            my @budget_hints = (
+                sprintf("%s counts out %d scrap, eyeing their dwindling purse.", $customer->{faction_name}, $counter_value),
+                sprintf("\"I can only offer %d,\" %s says, patting a thin wallet.", $counter_value, $customer->{faction_name}),
+                sprintf("%s rummages for coins. \"Best I can do is %d scrap.\"", $customer->{faction_name}, $counter_value),
+            );
+            $narrative = $budget_hints[int(rand(scalar @budget_hints))];
+        } else {
+            $narrative = $self->_pick_reaction($customer->{faction_id}, 'counter',
+                item_id => $item->getCol('artifact_id'), value => $counter_value,
+            ) // sprintf("%s considers your offer. \"How about %d scrap?\"", $customer->{faction_name}, $counter_value);
+        }
+
+        my $resolve = $self->rules->resolve_bucket($self->rules->stand_pat_chance($char, $customer));
+        $customer->{resolve} = $resolve;
+
+        $self->_log_event($char, {
+            type          => 'counter_offer',
+            shed_item_id  => $shed_item_id,
+            faction_id    => $customer->{faction_id},
+            offered_value => $counter_value,
+            narrative     => $narrative,
+        });
+
         return {
             view => {
-                ok        => 1,
-                result    => 'no_match',
-                irritation => $customer->{irritation},
-                message   => $narrative,
-                player    => $self->_player_snapshot($char),
+                ok            => 1,
+                result        => 'counter_offer',
+                counter_value => $counter_value,
+                irritation    => $customer->{irritation},
+                resolve       => $resolve,
+                message       => $narrative,
+                player        => $self->_player_snapshot($char),
             },
         };
     }
+
+    # ── No counter-offers: irritation path ──────────────────────────
+    if ($customer->{loyalty_free_mismatches} && $customer->{loyalty_free_mismatches} > 0) {
+        $customer->{loyalty_free_mismatches}--;
+    } else {
+        $customer->{irritation} += $self->rules->mismatch_irritation_gain($sell);
+    }
+
+    if ($customer->{irritation} >= $customer->{irritation_threshold}) {
+        return $self->_storm_off($char, $item, $customer,
+            offer_value => $offer_value, match => 0,
+            transcript_type => 'offer',
+            shed_item_id    => $shed_item_id,
+        );
+    }
+
+    my $narrative = $self->_pick_reaction($customer->{faction_id}, 'mismatch',
+        item_id => $item->getCol('artifact_id'), value => $offer_value,
+    ) // sprintf("%s frowns but gestures for you to try another item.", $customer->{faction_name});
+    $self->_log_event($char, {
+        type          => 'offer',
+        shed_item_id  => $shed_item_id,
+        faction_id    => $customer->{faction_id},
+        match         => 0,
+        offered_value => $offer_value,
+        accepted      => 0,
+        irritation    => $customer->{irritation},
+        narrative     => $narrative,
+    });
+    $customer->{last_message} = $narrative;
+    $self->customer($customer);
+    $self->save;
+    return {
+        view => {
+            ok        => 1,
+            result    => 'no_match',
+            irritation => $customer->{irritation},
+            message   => $narrative,
+            player    => $self->_player_snapshot($char),
+        },
+    };
 }
 
 # ── accept_counter ────────────────────────────────────────────────────
@@ -687,10 +436,7 @@ sub accept_counter ($self, $char, %params) {
     my $customer = $self->customer or die "no customer";
     my $pc       = $customer->{pending_counter} or die "no pending counter";
 
-    my $item = $self->app->shed->get($pc->{item_id});
-    die "shed item not found" unless $item;
-    die "shed item belongs to another character"
-        unless $item->getCol('char_id') eq $char->getCol('id');
+    my $item = $self->_owned_item($char, $pc->{item_id});
 
     my $counter_value = $pc->{value};
     $customer->{pending_counter} = undef;
@@ -714,30 +460,17 @@ sub stand_pat ($self, $char, %params) {
     my $customer = $self->customer or die "no customer";
     my $pc       = $customer->{pending_counter} or die "no pending counter";
 
-    my $item = $self->app->shed->get($pc->{item_id});
-    die "shed item not found" unless $item;
-    die "shed item belongs to another character"
-        unless $item->getCol('char_id') eq $char->getCol('id');
+    my $item = $self->_owned_item($char, $pc->{item_id});
 
     my $decayed   = $item->getCol('decayed_value') // $item->getCol('original_value') // 0;
     my $season    = $self->app->active_season;
-    my $pvp = $self->app->can('pvp_service') ? $self->app->pvp_service : undef;
-    my $sat_floor;
-    if ($pvp) {
-        my $eff = $pvp->consume_target_effects(
-            $char->getCol('id'), $customer->{faction_id}, 'on_sale');
-        my $spl = $pvp->consume_attacker_splashbacks(
-            $char->getCol('id'), $customer->{faction_id}, 'on_sale');
-        $sat_floor = ($eff->{saturation_floor} // 1.0);
-        my $s = $spl->{saturation_floor} // 1.0;
-        $sat_floor = $s if $s < $sat_floor;
-    }
+    my $sat_floor = $self->_sale_saturation_floor($char, $customer);
     my $dyn_mult  = $season
-        ? $self->_dynamic_multiplier($season, $customer->{faction_id}, $item->getCol('behaviors') // [], $sat_floor)
+        ? $self->rules->dynamic_multiplier($season, $customer->{faction_id}, $item->getCol('behaviors') // [], $sat_floor)
         : ($customer->{base_multiplier} // 1.0);
-    my $stand_price = int($decayed * $dyn_mult);
+    my $stand_price = $self->rules->stand_price($decayed, $dyn_mult);
 
-    my $chance = $self->_stand_pat_chance($char, $customer);
+    my $chance = $self->rules->stand_pat_chance($char, $customer);
 
     if (rand() < $chance) {
         $customer->{pending_counter} = undef;
@@ -765,40 +498,11 @@ sub stand_pat ($self, $char, %params) {
         $customer->{faction_name});
 
     if ($customer->{irritation} >= $customer->{irritation_threshold}) {
-        my $narrative = $self->_pick_reaction($customer->{faction_id}, 'storm_off',
-            item_id => $item->getCol('artifact_id'), value => $stand_price,
-        ) // sprintf("%s storms off in frustration.", $customer->{faction_name});
-        $self->_log_event($char, {
-            type          => 'stand_pat',
-            shed_item_id  => $pc->{item_id},
-            faction_id    => $customer->{faction_id},
-            match         => 0,
-            offered_value => $stand_price,
-            accepted      => 0,
-            irritation    => $customer->{irritation},
-            narrative     => $narrative,
-        });
-        $char->setCol('result', {
-            outcome      => 'customer_left',
-            icon         => 'ALERT',
-            outcome_text => 'Customer Stormed Off',
-            message      => $narrative,
-            item_name    => $item->getCol('artifact_id'),
-        });
-        $char->setCol('current_view', 'result');
-        $self->phase('idle');
-        $self->customer(undef);
-        $self->delete;
-        $char->setCol('pending_activity_id', undef);
-        $char->save;
-        return {
-            view => {
-                ok      => 1,
-                result  => 'customer_left',
-                message => $narrative,
-                player  => $self->_player_snapshot($char),
-            },
-        };
+        return $self->_storm_off($char, $item, $customer,
+            offer_value => $stand_price, match => 0,
+            transcript_type => 'stand_pat',
+            shed_item_id    => $pc->{item_id},
+        );
     }
 
     $self->customer($customer);
@@ -879,11 +583,7 @@ sub send_away ($self, $char, %params) {
         narrative   => sprintf("%s sends the customer away.", $char->getCol('name') // 'unknown'),
     });
 
-    $self->phase('idle');
-    $self->customer(undef);
-    $self->delete;
-    $char->setCol('pending_activity_id', undef);
-    $char->save;
+    $self->_close_visit($char);
 
     return {
         view => {
@@ -899,123 +599,213 @@ sub send_away ($self, $char, %params) {
 # INTERNAL OUTCOMES
 # ═══════════════════════════════════════════════════════════════════════
 
+# Public read-side helper (Controller::Market uses it for the pressure
+# meter). The rule lives in Service::Market.
 sub budget_pressure_state ($self, $customer) {
-    my $budget = $customer->{soft_budget} or return { state => 'mood_comfortable', display => 'COMFORTABLE', pct => 0 };
-    my $pct = ($customer->{spent_so_far} // 0) / $budget;
-    my ($state, $display);
-    if    ($pct <= 0.50) { $state = 'mood_comfortable'; $display = 'COMFORTABLE' }
-    elsif ($pct <= 0.80) { $state = 'mood_interested';  $display = 'INTERESTED' }
-    elsif ($pct <= 1.00) { $state = 'mood_wary';        $display = 'WARY' }
-    elsif ($pct <= 1.10) { $state = 'mood_strained';    $display = 'STRAINED' }
-    elsif ($pct <  1.20) { $state = 'mood_leaving';     $display = 'STRAINED' }
-    else                 { $state = 'mood_over_absolute'; $display = 'OVER LIMIT' }
-    return { state => $state, display => $display, pct => $pct };
+    return $self->rules->budget_pressure_state($customer);
 }
 
-sub _over_budget ($self, $char, $item, $value) {
-    my $customer = $self->customer;
-    $customer->{irritation} += 2;
+# Keep the old private names as thin delegations — tests and any
+# in-tree caller keep working; the rule itself lives in the service.
+sub _dynamic_multiplier ($self, @args) { return $self->rules->dynamic_multiplier(@args) }
+sub _apply_loyalty_bonus ($self, @args) { return $self->rules->loyalty_bonus(@args) }
+sub _faction_by_id ($self, @args) { return $self->rules->faction_by_id(@args) }
+sub _pick_behaviors ($self, @args) { return $self->rules->pick_behaviors(@args) }
+sub _stand_pat_chance ($self, @args) { return $self->rules->stand_pat_chance(@args) }
+sub _resolve_bucket ($self, @args) { return $self->rules->resolve_bucket(@args) }
 
-    my $narrative = $self->_pick_reaction($customer->{faction_id}, 'over_absolute',
-        item_id => $item->getCol('artifact_id'), value => $value,
-    ) // sprintf("The buyer shakes their head. 'I don't have that much scrap.'");
+# ── Shared outcome helpers ───────────────────────────────────────────
 
-    $customer->{last_message} = $narrative;
-    $self->customer($customer);
-    $self->save;
+# Fetch a shed item and verify it belongs to this character.
+sub _owned_item ($self, $char, $shed_item_id) {
+    my $item = $self->app->shed->get($shed_item_id);
+    die "shed item not found" unless $item;
+    die "shed item belongs to another character"
+        unless $item->getCol('char_id') eq $char->getCol('id');
+    return $item;
+}
+
+# PvP saturation floor for a sale: the worse (lower) of the target
+# effect and the attacker splashback — one-way clamp downward (§17 #13).
+sub _sale_saturation_floor ($self, $char, $customer) {
+    my $pvp = $self->app->can('pvp_service') ? $self->app->pvp_service : undef;
+    return unless $pvp;
+    my $eff = $pvp->consume_target_effects(
+        $char->getCol('id'), $customer->{faction_id}, 'on_sale');
+    my $spl = $pvp->consume_attacker_splashbacks(
+        $char->getCol('id'), $customer->{faction_id}, 'on_sale');
+    my $sat_floor = ($eff->{saturation_floor} // 1.0);
+    my $s = $spl->{saturation_floor} // 1.0;
+    $sat_floor = $s if $s < $sat_floor;
+    return $sat_floor;
+}
+
+# Close out the visit: wipe pending FK, drop the activity row.
+sub _close_visit ($self, $char) {
+    $self->phase('idle');
+    $self->customer(undef);
+    $self->delete;
+    $char->setCol('pending_activity_id', undef);
+    $char->save;
+}
+
+# The customer storms off: patience threshold breached. Shared by the
+# offer mismatch path and the stand-pat refusal path.
+sub _storm_off ($self, $char, $item, $customer, %params) {
+    my $narrative = $self->_pick_reaction($customer->{faction_id}, 'storm_off',
+        item_id => $item->getCol('artifact_id'), value => $params{offer_value},
+    ) // sprintf("%s storms off in frustration.", $customer->{faction_name});
 
     $self->_log_event($char, {
-        type          => 'over_budget',
-        shed_item_id  => $item->getCol('id'),
+        type          => $params{transcript_type},
+        shed_item_id  => $params{shed_item_id},
         faction_id    => $customer->{faction_id},
-        offered_value => $value,
+        match         => $params{match},
+        offered_value => $params{offer_value},
+        accepted      => 0,
         irritation    => $customer->{irritation},
         narrative     => $narrative,
     });
 
+    $char->setCol('result', {
+        outcome      => 'customer_left',
+        icon         => 'ALERT',
+        outcome_text => 'Customer Stormed Off',
+        message      => $narrative,
+        item_name    => $item->getCol('artifact_id'),
+    });
+    $char->setCol('current_view', 'result');
+    $self->_close_visit($char);
+
     return {
         view => {
             ok      => 1,
-            result  => 'over_budget',
-            irritation => $customer->{irritation},
+            result  => 'customer_left',
             message => $narrative,
             player  => $self->_player_snapshot($char),
         },
     };
 }
 
+# Budget exhausted mid-negotiation (no scrap left in the customer's
+# purse): record the maxed-out result and close the visit.
+sub _end_visit_maxed_out ($self, $char, $item, $customer, %params) {
+    my $narrative = $params{narrative};
+
+    $char->setCol('result', {
+        outcome      => 'maxed_out',
+        icon         => 'STAR',
+        outcome_text => 'Sale Maxed Out!',
+        total        => $customer->{spent_so_far},
+        message      => sprintf('Congratulations! The customer spent %d scrap in total!', $customer->{spent_so_far}),
+    });
+    $char->setCol('current_view', 'result');
+    $self->_close_visit($char);
+
+    $self->_log_event($char, {
+        %{ $params{transcript} },
+        narrative => $narrative,
+    });
+
+    return {
+        view => {
+            ok      => 1,
+            result  => 'maxed_out',
+            message => $narrative,
+            player  => $self->_player_snapshot($char),
+        },
+    };
+}
+
+# ── The settlement ───────────────────────────────────────────────────
+# One sale, one settlement brain: Service::Market::settle_sale computes
+# every consequence (bonus, standing delta, faction-state delta); this
+# method applies them through the model APIs and owns persistence and
+# transcript writes. The former two near-parallel ~120-line paths
+# (maxed-out / normal) are gone — the branches below differ only in
+# their view shapes, which the handlers and templates consume.
+
 sub _do_sale ($self, $char, $item, $value, $sale_type) {
     my $customer = $self->customer;
 
-    # ── Over-absolute check ──────────────────────────────────────
-    my $new_spent = ($customer->{spent_so_far} // 0) + $value;
-    if ($new_spent > ($customer->{absolute_budget} // 999999)) {
-        return $self->_over_budget($char, $item, $value);
+    my $sales_before = ($char->getCol('faction_sales') // {})->{ $customer->{faction_id} } // 0;
+    my $s = $self->rules->settle_sale(
+        customer     => $customer,
+        value        => $value,
+        sale_type    => $sale_type,
+        has_evolved  => $item->getCol('has_evolved') ? 1 : 0,
+        behaviors    => $item->getCol('behaviors') // [],
+        sales_before => $sales_before,
+    );
+
+    # ── Over the absolute budget: refused ───────────────────────────
+    if ($s->{outcome} eq 'over_budget') {
+        $customer->{irritation} += $s->{irritation_gain};
+
+        my $narrative = $self->_pick_reaction($customer->{faction_id}, 'over_absolute',
+            item_id => $item->getCol('artifact_id'), value => $value,
+        ) // sprintf("The buyer shakes their head. 'I don't have that much scrap.'");
+
+        $customer->{last_message} = $narrative;
+        $self->customer($customer);
+        $self->save;
+
+        $self->_log_event($char, {
+            type          => 'over_budget',
+            shed_item_id  => $item->getCol('id'),
+            faction_id    => $customer->{faction_id},
+            offered_value => $value,
+            irritation    => $customer->{irritation},
+            narrative     => $narrative,
+        });
+
+        return {
+            view => {
+                ok      => 1,
+                result  => 'over_budget',
+                irritation => $customer->{irritation},
+                message => $narrative,
+                player  => $self->_player_snapshot($char),
+            },
+        };
     }
 
-    # ── Track budget ─────────────────────────────────────────────
-    $customer->{spent_so_far} = $new_spent;
-    my $abs_budget = $customer->{absolute_budget} // 999999;
-    my $over_soft  = $new_spent > ($customer->{soft_budget} // 999999);
+    # ── Apply the settlement: character, season, shed, disposition ──
+    $customer->{spent_so_far} = $s->{spent_so_far};
 
-    # ── Budget exhausted: maxed out this sale (precision bonus can't
-    #    fire because we're at >=100%, so bonus_base is 0) ─────────
-    if ($new_spent >= $abs_budget) {
-        my $maxed_bonus = int($value * 0.20);
-        $char->setCol('scrap', $char->getCol('scrap') + $value + $maxed_bonus);
-        $char->setCol('score', $char->getCol('score') + $value + $maxed_bonus);
+    $char->setCol('scrap', $char->getCol('scrap') + $s->{value_awarded});
+    $char->setCol('score', $char->getCol('score') + $s->{value_awarded});
 
-        # ── Standing ──────────────────────────────────────────────
-        my $fid = $customer->{faction_id};
-        my $sales    = $char->getCol('faction_sales') // {};
-        my $standing = $char->getCol('standing') // {};
+    my $fid = $customer->{faction_id};
+    my $sales    = $char->getCol('faction_sales') // {};
+    my $standing = $char->getCol('standing') // {};
+    $sales->{$fid} = $s->{sales_after};
+    $standing->{$fid} = ($standing->{$fid} // 0) + $s->{standing_delta};
+    $char->setCol('faction_sales', $sales);
+    $char->setCol('standing', $standing);
 
-        $sales->{$fid}++;
-        my $total_to_faction = $sales->{$fid} // 0;
-        my $delta;
-        if ($sale_type eq 'match') {
-            $delta = $over_soft ? 1 : 2;
-        } else {
-            $delta = ($sale_type eq 'counter' || $sale_type eq 'stand_pat') ? 1 : 0;
-        }
-        $delta++ if $item->getCol('has_evolved');
-        $delta++ if $total_to_faction >= 2;
-        $delta++ if $total_to_faction >= 4;
-        $standing->{$fid} += $delta;
+    my $snubs = $char->getCol('faction_snubs') // {};
+    delete $snubs->{$fid};
+    $char->setCol('faction_snubs', $snubs);
 
-        $char->setCol('faction_sales', $sales);
-        $char->setCol('standing', $standing);
+    my $season = $self->app->active_season;
+    if ($season) {
+        $self->_apply_faction_state($season, $fid, $customer, $s->{faction_state});
+    }
 
-        my $snubs = $char->getCol('faction_snubs') // {};
-        delete $snubs->{$fid};
-        $char->setCol('faction_snubs', $snubs);
+    $self->app->shed->delete($item->getCol('id'));
+    $self->_record_disposition($char, $item, $s->{value_awarded}, $s->{standing_delta}, $fid) if $season;
 
-        # ── Faction state ───────────────────────────────────────
-        my $season = $self->app->active_season;
-        if ($season) {
-            my $fs = $season->getCol('faction_state') // {};
-            $fs->{$fid}->{name}                //= $customer->{faction_name};
-            $fs->{$fid}->{influence}            += $value + $maxed_bonus;
-            $fs->{$fid}->{artifacts_received}++;
-            $fs->{$fid}->{daily_intake}++;
-            $fs->{$fid}->{days_since_purchase} = 0;
-            for my $t (@{ $item->getCol('behaviors') // [] }) {
-                $fs->{$fid}->{intake_by_trait}->{$t}++;
-            }
-            $season->setCol('faction_state', $fs);
-            $season->save;
-        }
+    my $maxed = $s->{outcome} eq 'maxed_out';
 
-        $self->app->shed->delete($item->getCol('id'));
-        $self->_record_disposition($char, $item, $value + $maxed_bonus, $delta, $fid) if $season;
-
+    if ($maxed) {
         $customer->{last_message} = undef;
         $customer->{last_sale} = {
             value               => $value,
             sale_type           => $sale_type,
             precision_bonus     => 0,
-            maxed_bonus         => $maxed_bonus,
-            total               => $new_spent,
+            maxed_bonus         => $s->{bonus},
+            total               => $s->{spent_so_far},
             climate_premium_pct => $customer->{climate_premium_pct} || 0,
         };
 
@@ -1025,10 +815,10 @@ sub _do_sale ($self, $char, $item, $value, $sale_type) {
             outcome_text => 'Sale Maxed Out!',
             item_name    => $item->getCol('artifact_id'),
             value        => $value,
-            bonus        => $maxed_bonus,
-            total        => $new_spent,
+            bonus        => $s->{bonus},
+            total        => $s->{spent_so_far},
             message      => sprintf('Congratulations! You maxed out this sale! Total: %d scrap (+%d bonus).',
-                $new_spent, $maxed_bonus),
+                $s->{spent_so_far}, $s->{bonus}),
         });
         $char->setCol('current_view', 'result');
         $self->customer($customer);
@@ -1044,9 +834,9 @@ sub _do_sale ($self, $char, $item, $value, $sale_type) {
             sale_type     => $sale_type,
             spent_so_far  => $customer->{spent_so_far},
             soft_budget   => $customer->{soft_budget},
-            maxed_bonus   => $maxed_bonus,
+            maxed_bonus   => $s->{bonus},
             narrative     => sprintf("Sale maxed out! Sold to %s for %d scrap (%d total, +%d bonus).",
-                $customer->{faction_name}, $value, $new_spent, $maxed_bonus),
+                $customer->{faction_name}, $value, $s->{spent_so_far}, $s->{bonus}),
         });
 
         return {
@@ -1054,8 +844,8 @@ sub _do_sale ($self, $char, $item, $value, $sale_type) {
                 ok                  => 1,
                 result              => 'maxed_out',
                 value               => $value,
-                bonus               => $maxed_bonus,
-                total               => $new_spent,
+                bonus               => $s->{bonus},
+                total               => $s->{spent_so_far},
                 sale_type           => $sale_type,
                 sold_item_id        => $item->getCol('id'),
                 climate_premium_pct => $customer->{climate_premium_pct} || 0,
@@ -1064,84 +854,28 @@ sub _do_sale ($self, $char, $item, $value, $sale_type) {
         };
     }
 
-    # ── Precision bonus (within 5% of absolute, < 100%) ──────────
-    my $bonus = 0;
-    my $pct_of_abs = $new_spent / ($customer->{absolute_budget} // 1);
-    if ($pct_of_abs >= 0.95 && $pct_of_abs < 1.0) {
-        $bonus = int($value * 0.15);
-    }
+    # ── Normal sale: irritation, mood, multi-item continuation ──────
+    $customer->{irritation} += $s->{irritation_gain};
 
-    $char->setCol('scrap', $char->getCol('scrap') + $value + $bonus);
-    $char->setCol('score', $char->getCol('score') + $value + $bonus);
-
-    # ── Irritation from over-budget ──────────────────────────────
-    if ($over_soft) {
-        $customer->{irritation} += 1;
-    }
-
-    # ── Standing ─────────────────────────────────────────────────
-    my $fid = $customer->{faction_id};
-    my $sales    = $char->getCol('faction_sales') // {};
-    my $standing = $char->getCol('standing') // {};
-
-    $sales->{$fid}++;
-    my $total_to_faction = $sales->{$fid} // 0;
-    my $delta;
-    if ($sale_type eq 'match') {
-        $delta = $over_soft ? 1 : 2;
-    } else {
-        $delta = ($sale_type eq 'counter' || $sale_type eq 'stand_pat') ? 1 : 0;
-    }
-    $delta++ if $item->getCol('has_evolved');
-    $delta++ if $total_to_faction >= 2;
-    $delta++ if $total_to_faction >= 4;
-    $standing->{$fid} += $delta;
-
-    $char->setCol('faction_sales', $sales);
-    $char->setCol('standing', $standing);
-
-    my $snubs = $char->getCol('faction_snubs') // {};
-    delete $snubs->{$fid};
-    $char->setCol('faction_snubs', $snubs);
-
-    my $season = $self->app->active_season;
-    if ($season) {
-        my $fs = $season->getCol('faction_state') // {};
-        $fs->{$fid}->{name}                //= $customer->{faction_name};
-        $fs->{$fid}->{influence}            += $value + $bonus;
-        $fs->{$fid}->{artifacts_received}++;
-        $fs->{$fid}->{daily_intake}++;
-        $fs->{$fid}->{days_since_purchase} = 0;
-        for my $t (@{ $item->getCol('behaviors') // [] }) {
-            $fs->{$fid}->{intake_by_trait}->{$t}++;
-        }
-        $season->setCol('faction_state', $fs);
-        $season->save;
-    }
-
-    $self->app->shed->delete($item->getCol('id'));
-
-    $self->_record_disposition($char, $item, $value + $bonus, $delta, $fid) if $season;
-
-    my $pressure = $self->budget_pressure_state($customer);
+    my $pressure  = $s->{pressure};
     my $mood_text = $self->_pick_reaction($customer->{faction_id}, $pressure->{state},
         value => $value, item_id => $item->getCol('artifact_id'),
     );
 
-    my $bonus_msg = $bonus ? sprintf(" Precision hit: +%d bonus scrap!", $bonus) : '';
+    my $bonus_msg = $s->{bonus} ? sprintf(" Precision hit: +%d bonus scrap!", $s->{bonus}) : '';
 
     $self->_log_event($char, {
         type          => 'sale',
         shed_item_id  => $item->getCol('id'),
         faction_id    => $customer->{faction_id},
-        value         => $value + $bonus,
+        value         => $s->{value_awarded},
         sale_type     => $sale_type,
         spent_so_far  => $customer->{spent_so_far},
         soft_budget   => $customer->{soft_budget},
-        over_budget   => $over_soft ? 1 : 0,
-        precision_bonus => $bonus ? 1 : 0,
+        over_budget   => $s->{over_soft},
+        precision_bonus => $s->{precision},
         narrative     => sprintf("Sale complete: sold to %s for %d scrap.%s",
-            $customer->{faction_name}, $value + $bonus, $bonus_msg),
+            $customer->{faction_name}, $s->{value_awarded}, $bonus_msg),
     });
 
     $self->customer($customer);
@@ -1154,9 +888,9 @@ sub _do_sale ($self, $char, $item, $value, $sale_type) {
             $customer->{pending_counter} = undef;
             $customer->{last_message} = $mood_text;
             $customer->{last_sale} = {
-                value               => $value + $bonus,
+                value               => $s->{value_awarded},
                 sale_type           => $sale_type,
-                precision_bonus     => $bonus,
+                precision_bonus     => $s->{bonus},
                 pressure_state      => $pressure->{state},
                 climate_premium_pct => $customer->{climate_premium_pct} || 0,
             };
@@ -1168,11 +902,11 @@ sub _do_sale ($self, $char, $item, $value, $sale_type) {
                 view => {
                     ok                  => 1,
                     result              => 'sold_more',
-                    value               => $value + $bonus,
+                    value               => $s->{value_awarded},
                     sale_type           => $sale_type,
                     sold_item_id        => $item->getCol('id'),
                     pressure_state      => $pressure->{state},
-                    precision_bonus     => $bonus,
+                    precision_bonus     => $s->{bonus},
                     climate_premium_pct => $customer->{climate_premium_pct} || 0,
                     irritation      => $customer->{irritation},
                     message         => $mood_text,
@@ -1187,8 +921,8 @@ sub _do_sale ($self, $char, $item, $value, $sale_type) {
         outcome      => 'sold',
         icon         => 'SCRAP',
         outcome_text => 'Sold!',
-        value        => $value + $bonus,
-        message      => sprintf('Sold to %s for %d scrap.', $customer->{faction_name}, $value + $bonus),
+        value        => $s->{value_awarded},
+        message      => sprintf('Sold to %s for %d scrap.', $customer->{faction_name}, $s->{value_awarded}),
         item_name    => $item->getCol('artifact_id'),
     });
     $char->setCol('current_view', 'result');
@@ -1200,15 +934,31 @@ sub _do_sale ($self, $char, $item, $value, $sale_type) {
         view => {
             ok                  => 1,
             result              => 'sold',
-            value               => $value + $bonus,
+            value               => $s->{value_awarded},
             sale_type           => $sale_type,
             sold_item_id        => $item->getCol('id'),
             pressure_state      => $pressure->{state},
-            precision_bonus     => $bonus,
+            precision_bonus     => $s->{bonus},
             climate_premium_pct => $customer->{climate_premium_pct} || 0,
             player          => $self->_player_snapshot($char),
         },
     };
+}
+
+# Apply the settlement's faction-state delta to the season row. The
+# caller owns the save (model API boundary).
+sub _apply_faction_state ($self, $season, $fid, $customer, $delta) {
+    my $fs = $season->getCol('faction_state') // {};
+    $fs->{$fid}->{name}                //= $customer->{faction_name};
+    $fs->{$fid}->{influence}            = ($fs->{$fid}->{influence} // 0) + $delta->{influence_add};
+    $fs->{$fid}->{artifacts_received}   = ($fs->{$fid}->{artifacts_received} // 0) + $delta->{artifacts_add};
+    $fs->{$fid}->{daily_intake}         = ($fs->{$fid}->{daily_intake} // 0) + $delta->{daily_intake_add};
+    $fs->{$fid}->{days_since_purchase}  = $delta->{days_since_purchase};
+    my $intake = $fs->{$fid}->{intake_by_trait} //= {};
+    for my $t (keys %{ $delta->{intake_by_trait_add} }) {
+        $intake->{$t} = ($intake->{$t} // 0) + $delta->{intake_by_trait_add}{$t};
+    }
+    $season->setCol('faction_state', $fs);
 }
 
 sub _record_disposition ($self, $char, $item, $value, $delta, $fid) {
@@ -1236,6 +986,17 @@ sub _record_disposition ($self, $char, $item, $value, $delta, $fid) {
         narrative_hooks => {},
     );
     $rec->save;
+}
+
+# Narrative reactions read the app's flavor content; the pick rule is
+# presentation-adjacent, so it stays with the activity that writes the
+# transcript around it.
+sub _pick_reaction ($self, $faction_id, $outcome, %params) {
+    my $reactions = $self->app->negotiation_reactions // {};
+    my $msgs = $reactions->{$faction_id}{$outcome} or return;
+    my $text = $msgs->[ int(rand(scalar @$msgs)) ] or return;
+    $text =~ s!\{(\w+)\}!$params{$1} // "{$1}"!ge;
+    return $text;
 }
 
 sub _player_snapshot ($self, $char) {
