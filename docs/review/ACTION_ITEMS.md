@@ -369,13 +369,23 @@ policy choice (~240 pts between profiles vs ~84 typical top-2 gap).
   band risk or diminishing returns, or cost pushes. Testable with
   `bin/run_sims` before committing content. Success criterion: no single
   policy dominates; close-call rate rises.
+  **Proposal drafted 2026-12-09** in `docs/proposal_push_market_choice.md`
+  (D1 section: base-risk + diminishing-gains options, sim-gated).
+  Awaiting user approval — D1 crosses the "no push-physics changes"
+  constraint an earlier proposal adopted.
 - [ ] **P3.2 — Design proposal: make negotiation reachable (D2).**
   Faction loyalty on, match/non-match gap closed, budget revealed as a skill
   reward. Depends on P2.3. Success criterion: counter acceptance and
   stand_pat usage rise; send-away <50%.
+  **Proposal drafted 2026-12-09** in `docs/proposal_push_market_choice.md`
+  (D2 section: loyalty flip + fixed `faction_loyalist` wiring, gap-closing
+  options, budget-as-skill-reward). Awaiting user approval.
 - [ ] **P3.3 — Content: choice events (D3).** The `resolve_event` machinery
   is built and tested; zero content uses it. 3–4 choice events would add a
   decision layer at near-zero code risk. Cheapest high-value gameplay item.
+  **Proposal drafted 2026-12-09** in `docs/proposal_push_market_choice.md`
+  (D3 section: 3–4 events with YAML schema; code work ≈ zero). Awaiting
+  user approval.
 - [ ] **P3.4 — (Optional, bigger) AP-per-push economy (D4).** Most invasive;
   only with a full design proposal.
 
