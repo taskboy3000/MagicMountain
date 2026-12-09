@@ -25,6 +25,64 @@ sub _pick_flavor ($self, $outcome) {
     return $lines->[int(rand(scalar @$lines))];
 }
 
+# ── Broker view model ───────────────────────────────────────────────
+# Finished view model for templates/pawn/broker.html.ep. The template
+# renders this blindly: state selection, flavor-text picking, and the
+# "Offer Another" button rule (a game decision owned by the pawn
+# calculator) all live here — never in the template.
+#
+#   { state => 'closed' | 'ap_exhausted' | 'result' | 'idle',
+#     message         => flavor text (closed/idle states),
+#     deal            => customer result hash (result state),
+#     can_offer_next  => bool (result state; true while banned stock remains) }
+sub broker_view ($self, $char) {
+    my $ap         = $char->getCol('action_points') // 0;
+    # Offer cost owned by the transitions table.
+    my $offer_cost = $self->ap_cost_for('offer');
+    my $has_banned = $self->app->pawn_calculator->has_banned_items($char);
+
+    # Is a pawn session in flight? The pending FK is resolved through the
+    # shared activities store; a dangling or foreign-type FK means "no".
+    my $in_session = 0;
+    my $id         = $char->getCol('pending_activity_id');
+    if ($id) {
+        my $row = $self->store->get($id);
+        $in_session = $row && ($row->getCol('type') // '') eq 'pawn';
+    }
+
+    # No session and the shop cannot serve you (nothing pawnable, or no
+    # budget for even one offer) — closed.
+    if (!$in_session && (!$has_banned || $ap < $offer_cost)) {
+        return {
+            state   => 'closed',
+            message => $self->_pick_flavor('closed') // 'The pawn shop is closed.',
+        };
+    }
+
+    if ($in_session) {
+        my $deal = $self->get($id)->customer;
+
+        # A pending result wins over AP exhaustion — never interrupt it.
+        if ($deal && $deal->{outcome}) {
+            return {
+                state          => 'result',
+                deal           => $deal,
+                can_offer_next => $has_banned ? 1 : 0,
+            };
+        }
+
+        if ($ap < $offer_cost) {
+            return { state => 'ap_exhausted' };
+        }
+    }
+
+    return {
+        state   => 'idle',
+        message => $self->_pick_flavor('arrival')
+            // 'The broker eyes your restricted goods.',
+    };
+}
+
 sub offer ($self, $char, %params) {
     my $shed_item_id = $params{shed_item_id} or die "shed_item_id is required";
     $self->check_ap($char, 'offer');

@@ -249,13 +249,27 @@ each decision got reimplemented wherever it was first needed. Concretely:
   (:116, :158, :213-216). Each is a small extraction; do them behind the
   revived CI web tests (P0.1).
 
-- [ ] **P2.5 — View models for templates; no app access, no rand().**
+- [x] **P2.5 — View models for templates; no app access, no rand().**
   **[verified]** `templates/pawn/broker.html.ep:15,30-34,43` reaches into
   `$self->app->pawn->content_data`, picks flavor text with unseeded
   `int(rand())` per render, and decides button visibility via
   `has_banned_items()` — a game rule in a template. The pawn activity should
   hand the template a finished view model (this exact leak was independently
   found by the October `.arch-review` and never remediated).
+  **Done 2026-12-08 — `Activity::Pawn::broker_view` owns the view model.**
+  New method returns `{state, message, deal, can_offer_next}`: state
+  selection (closed / ap_exhausted / result / idle), flavor-text picking
+  (via the activity's existing `_pick_flavor`, so it goes through the app
+  RNG — seeded in tests/sims — instead of template-side `rand()`), and the
+  "Offer Another" button rule (delegated to `PawnCalculator::has_banned_items`,
+  the rule's actual owner). The template now renders the stash blindly;
+  `Controller::Pawn::show` shrank to character resolution + transport
+  choice. JSON path keeps its historical shape (`ok`/`pawn_closed`/
+  `pawn_ap_exhausted`/`deal`) for `Bot::Agent`. Dangling/foreign
+  `pending_activity_id` falls back gracefully instead of crashing.
+  New `t/pawn_broker_view.t` (9 subtests) covers every state, result-wins-
+  over-exhaustion ordering, `can_offer_next` stock tracking, fragment
+  rendering per state, and the JSON contract.
 
 - [x] **P2.6 — Table-access ban violations.** **[verified]** Direct
   `delete $self->table` + `_saveTable` with an inline apology comment at
