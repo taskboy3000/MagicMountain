@@ -9,6 +9,19 @@ has columns => sub ($self) {
 
 has app => undef;
 
+# Last-resort AP max for unit-level Character objects built without an app
+# reference (they cannot consult config). Production characters always carry
+# action_points_max — every creation path sets it — and everything else
+# resolves the default through app config (default_action_points).
+use constant AP_MAX_FALLBACK => 15;
+
+sub _ap_max ($self) {
+    my $max = $self->getCol('action_points_max');
+    return $max if defined $max;
+    return $self->app->config->{default_action_points} if $self->app;
+    return AP_MAX_FALLBACK;
+}
+
 sub create ($self, %params) {
     $params{loyalty_visits_since}                 //= 0;
     $params{faction_snubs}                        //= {};
@@ -38,7 +51,7 @@ sub validate ($self, $col, $val) {
         die "invariant: scrap must be non-negative";
     }
     if ($col eq 'action_points' && defined($val)) {
-        my $max = $self->getCol('action_points_max') // 15;
+        my $max = $self->_ap_max;
         die "invariant: action_points ($val) exceeds max ($max)" if $val > $max;
     }
     if ($col =~ /^skill_/ && defined($val) && ($val < 0 || $val > 4)) {
@@ -48,7 +61,7 @@ sub validate ($self, $col, $val) {
 
 sub validate_save ($self) {
     my $ap = $self->row->{action_points};
-    my $max = $self->row->{action_points_max} // 15;
+    my $max = $self->_ap_max;
     die "invariant: action_points ($ap) < 0" if defined $ap && $ap < 0;
     die "invariant: action_points ($ap) exceeds max ($max)" if defined $ap && $ap > $max;
     die "invariant: scrap < 0" if defined $self->row->{scrap} && $self->row->{scrap} < 0;

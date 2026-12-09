@@ -81,25 +81,35 @@ sub build_tabs ($self, $char, $type, $explicit_overrides = {}) {
     return \@tabs;
 }
 
+# Tab availability is derived from each activity's own AP costs — the
+# transitions tables are the single source of truth (see Activity.pm
+# "AP ownership"). Never hardcode a threshold here that duplicates an
+# ap_cost; change the Action definition and every read side follows.
 sub _eligibility_overrides ($self, $char, $base) {
     my $overrides = {};
     return $overrides unless $char;
     my $ap = $char->getCol('action_points') // 0;
 
     if ($base->{bazaar}{active}) {
-        if ($ap < 1) {
+        my $cost = $self->app->market->ap_cost_for('begin');
+        if ($ap < $cost) {
             $overrides->{bazaar} = { active => 0, reason => 'No AP remaining' };
         } elsif ($self->_shed_count($char) < 1) {
             $overrides->{bazaar} = { active => 0, reason => 'No artifacts in shed' };
         }
     }
     if ($base->{prospect}{active}) {
-        if ($ap < 2) {
-            $overrides->{prospect} = { active => 0, reason => 'Not enough AP (2 required)' };
+        # Effective cost: includes any season daily modifier, exactly what
+        # Prospecting.begin will enforce.
+        my $cost = $self->app->prospecting->begin_ap_cost;
+        if ($ap < $cost) {
+            $overrides->{prospect} = { active => 0,
+                reason => sprintf('Not enough AP (%d required)', $cost) };
         }
     }
     if ($base->{pawn}{active}) {
-        if ($ap < 1) {
+        my $cost = $self->app->pawn->ap_cost_for('offer');
+        if ($ap < $cost) {
             $overrides->{pawn} = { active => 0, reason => 'No AP remaining' };
         } elsif (!$self->app->pawn_calculator->has_banned_items($char)) {
             $overrides->{pawn} = { active => 0, reason => 'No restricted items' };

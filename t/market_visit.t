@@ -128,6 +128,9 @@ sub _fresh_char {
     TestCharacter->new(
         id            => 'char-1',
         action_points => 15,
+        # Production characters always carry action_points_max (every
+        # creation path sets it); the send-away refund cap reads it.
+        action_points_max => 15,
         scrap         => 0,
         score         => 0,
     );

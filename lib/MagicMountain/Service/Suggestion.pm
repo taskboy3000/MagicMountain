@@ -5,8 +5,16 @@ use constant FACTION_DESPERATION_DAYS => 3;
 
 has app => sub { die "app is required" };
 
-sub _prospect_ap_cost ($self, $season) {
-    return $season ? $season->daily_modifier('prospect_ap_cost', 2) : 2;
+# Same owner as Prospecting.begin: the activity computes its own effective
+# cost (transitions table + season daily modifiers). Never hardcode or
+# reimplement the formula here.
+sub _prospect_ap_cost ($self) {
+    return $self->app->prospecting->begin_ap_cost;
+}
+
+# Bazaar entry cost — the market activity's transitions table owns it.
+sub _market_ap_cost ($self) {
+    return $self->app->market->ap_cost_for('begin');
 }
 
 sub build ($self, $char, $season, $advisories, $all_shed) {
@@ -15,11 +23,12 @@ sub build ($self, $char, $season, $advisories, $all_shed) {
     my $day        = $season ? $season->getCol('day') // 1     : 1;
     my $len        = $season ? $season->getCol('length') // 30  : 30;
     my $shed_count = scalar @$all_shed;
-    my $prospect_cost = $self->_prospect_ap_cost($season);
+    my $prospect_cost = $self->_prospect_ap_cost;
+    my $market_cost   = $self->_market_ap_cost;
 
     my @suggestions;
 
-    if ($shed_count > 0 && $ap >= 1) {
+    if ($shed_count > 0 && $ap >= $market_cost) {
         push @suggestions, {
             icon => 'OFFER',
             text => _interpolate($advisories->{shed_available} // '', { shed_count => $shed_count }),

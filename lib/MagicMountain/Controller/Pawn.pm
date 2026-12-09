@@ -8,9 +8,11 @@ sub show ($self) {
 
     my $calc = $self->pawn_calculator;
     my $has_banned = $calc->has_banned_items($char);
+    # Offer cost owned by the pawn activity's transitions table.
+    my $offer_cost = $self->pawn->ap_cost_for('offer');
 
     # If no pawn activity and no banned items or no AP, show closed state
-    if ((!$type || $type ne 'pawn') && (!$has_banned || $ap < 1)) {
+    if ((!$type || $type ne 'pawn') && (!$has_banned || $ap < $offer_cost)) {
         my $format = $self->param('_format');
         if ($format && $format eq 'fragment') {
             $self->stash(pawn_closed => 1, layout => undef);
@@ -33,7 +35,7 @@ sub show ($self) {
     }
 
     # ── AP exhaustion (don't interrupt pending results) ────────
-    if ($type && $type eq 'pawn' && !$deal && $ap <= 0) {
+    if ($type && $type eq 'pawn' && !$deal && $ap < $offer_cost) {
         my $format = $self->param('_format');
         if ($format && $format eq 'fragment') {
             $self->stash(pawn_ap_exhausted => 1, layout => undef);
@@ -59,43 +61,21 @@ sub show ($self) {
     });
 }
 
-sub _activity_action ($self, $action, %params) {
-    my $char = $self->_require_character or return;
-    my $pawn = $self->pawn;
-
-    # Refuse while any OTHER activity is in flight. Without this guard the lazy
-    # create below repoints pending_activity_id at a fresh pawn row and silently
-    # orphans the in-progress activity, dropping whatever it was holding.
-    my $type = $self->_active_activity_type($char);
-    if ($type && $type ne 'pawn') {
-        return $self->render(json => {
-            ok    => 0,
-            error => 'Finish your current activity before trading with the broker.',
-        }, status => 400);
-    }
-
-    my $id = $char->getCol('pending_activity_id');
-    my $activity;
-    if ($id) {
-        $self->prospecting->load;
-        my $row = $self->prospecting->get($id);
-        if ($row && $row->getCol('type') eq 'pawn') {
-            $activity = $pawn->get($id);
-        }
-    }
-    $activity //= $pawn->create(char_id => $char->getCol('id'));
-
-    my $result = eval { $activity->dispatch($char, $action, %params) };
-    if (my $err = $@) {
-        $self->app->log->error(sprintf("Pawn %s error: %s", $action, $err));
-        return $self->render(json => { ok => 0, error => $err }, status => 409);
-    }
-
-    $self->_render_action($result, 'pawn_' . $action);
+sub _pawn_action ($self, $action, %params) {
+    $self->_activity_action(
+        activity           => $self->pawn,
+        type               => 'pawn',
+        action             => $action,
+        params             => \%params,
+        # Pawn has no 'begin': 'offer' is the entry action and creates the
+        # activity row lazily when none exists.
+        lazy_create_action => 'offer',
+        no_activity_error  => 'No active pawn visit',
+    );
 }
 
-sub offer      ($self) { $self->_activity_action('offer',      %{ $self->req->json }) }
-sub dismiss    ($self) { $self->_activity_action('dismiss') }
-sub offer_next ($self) { $self->_activity_action('offer_next') }
+sub offer      ($self) { $self->_pawn_action('offer',      %{ $self->req->json }) }
+sub dismiss    ($self) { $self->_pawn_action('dismiss') }
+sub offer_next ($self) { $self->_pawn_action('offer_next') }
 
 1;

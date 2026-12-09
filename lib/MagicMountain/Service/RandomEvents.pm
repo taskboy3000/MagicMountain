@@ -152,7 +152,8 @@ has effects_by_pool => sub { +{
             bounds     => [-3, 1],
             handler    => sub ($ctx, $n) {
                 my $ap  = $ctx->{char}->getCol('action_points') + $n;
-                my $max = $ctx->{char}->getCol('action_points_max') // 15;
+                my $max = $ctx->{char}->getCol('action_points_max')
+                    // $ctx->{char}->app->config->{default_action_points};
                 $ap = 0  if $ap < 0;
                 $ap = $max if $ap > $max;
                 $ctx->{char}->setCol('action_points', $ap);

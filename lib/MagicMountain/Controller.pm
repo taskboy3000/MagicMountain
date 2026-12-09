@@ -74,4 +74,76 @@ sub _render_action ($self, $result, $action_name) {
     });
 }
 
+# ── Shared activity-action write path ──────────────────────────────
+# One dispatch path for every activity controller (market, prospecting,
+# pawn). The guards, error shape, and event rendering used to be
+# reimplemented per controller with divergent details; they live here
+# once. Controller-specific policy is expressed through options:
+#
+#   activity           MagicMountain::Activity instance (required)
+#   type               activity type: 'market' | 'prospecting' | 'pawn'
+#   action             action name (required)
+#   params             hashref of action params (default {})
+#   begin_action       action name that starts the activity via
+#                      begin_activity (default 'begin')
+#   lazy_create_action action name that may create the activity row when
+#                      none exists (pawn's 'offer' is its entry action —
+#                      there is no separate 'begin')
+#   no_activity_error  400 message for an action with no activity that
+#                      neither begins nor lazily creates one
+#   before_begin       coderef($controller, $char, \%params) run before the
+#                      begin path
+sub _activity_action ($self, %opts) {
+    my $activity = $opts{activity} or die '_activity_action: activity required';
+    my $type     = $opts{type}     or die '_activity_action: type required';
+    my $action   = $opts{action}   or die '_activity_action: action required';
+    my %params   = %{ $opts{params} // {} };
+
+    my $char = $self->_require_character or return;
+
+    # One activity at a time: refuse while a DIFFERENT activity is in
+    # flight. Without this guard the create/repoint below would silently
+    # orphan the in-progress activity and drop whatever it was holding.
+    my $in_flight = $self->_active_activity_type($char);
+    if ($in_flight && $in_flight ne $type) {
+        return $self->render(json => {
+            ok    => 0,
+            error => 'Finish your current activity before starting a new one.',
+        }, status => 400);
+    }
+
+    my $id           = $char->getCol('pending_activity_id');
+    my $begins_here  = defined($opts{begin_action})  && $action eq $opts{begin_action};
+    my $lazy_creates = defined($opts{lazy_create_action})
+                    && $action eq $opts{lazy_create_action};
+
+    if (!$begins_here && !$lazy_creates && !$id) {
+        return $self->render(json => {
+            ok    => 0,
+            error => $opts{no_activity_error}
+                // sprintf('No active %s activity', $type),
+        }, status => 400);
+    }
+
+    $opts{before_begin}->($self, $char, \%params)
+        if $begins_here && $opts{before_begin};
+
+    my $result = eval {
+        if ($begins_here) {
+            $activity->begin_activity($char, %params);
+        } else {
+            my $row = $id ? $activity->get($id) : undef;
+            $row //= $activity->create(char_id => $char->getCol('id'))
+                if $lazy_creates || !$id;
+            $row->dispatch($char, $action, %params);
+        }
+    };
+    if (my $err = $@) {
+        $self->app->log->error(sprintf('%s %s error: %s', $type, $action, $err));
+        return $self->render(json => { ok => 0, error => $err }, status => 409);
+    }
+
+    $self->_render_action($result, $type . '_' . $action);
+}
+
 1;

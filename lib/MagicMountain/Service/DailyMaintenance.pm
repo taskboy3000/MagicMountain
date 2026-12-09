@@ -27,7 +27,7 @@ sub run_day ($self, $maint) {
     $self->app->characters->load;
     my $chars = $self->app->characters->find(sub { $_[0]->{season_id} eq $season->getCol('id') });
     for my $char (@$chars) {
-        my $max = $char->getCol('action_points_max') // $self->app->config->{default_action_points} // 15;
+        my $max = $char->getCol('action_points_max') // $self->app->config->{default_action_points};
         $char->setCol('action_points', $max);
         $char->setCol('smuggle_reroll_used', 0);
         $char->save;

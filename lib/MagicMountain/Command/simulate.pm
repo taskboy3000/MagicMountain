@@ -113,6 +113,11 @@ sub run ($self, @args) {
         }
     }
 
+    # AP comes from config (default_action_points) so simulations run the
+    # same economy production does — bots.yml and magic_mountain.yml do not
+    # override it, and the historical literal 15 diverged from the config 20.
+    my $sim_ap = $app->config->{default_action_points};
+
     # Create bot accounts, characters, and assign profiles
     my @bot_chars;
     my %char_profile;
@@ -135,8 +140,8 @@ sub run ($self, @args) {
             is_bot            => 1,
             score             => 0,
             scrap             => 0,
-            action_points     => 15,
-            action_points_max => 15,
+            action_points     => $sim_ap,
+            action_points_max => $sim_ap,
             skill_prospecting => 0,
             skill_upcycling   => 0,
             skill_selling     => 0,

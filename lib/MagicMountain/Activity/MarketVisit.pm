@@ -185,7 +185,7 @@ sub _resolve_bucket ($self, $chance) {
 # ── begin ─────────────────────────────────────────────────────────────
 
 sub begin ($self, $char, %params) {
-    die "AP exhausted" unless ($char->getCol('action_points') // 0) >= 1;
+    $self->check_ap($char, 'begin');
 
     my $shed_items = $self->app->shed->find(
         sub { $_[0]->{char_id} eq $char->getCol('id') }
@@ -839,7 +839,8 @@ sub send_away ($self, $char, %params) {
     my $spent = $self->customer->{spent_so_far} // 0;
     if ($spent == 0) {
         my $ap  = $char->getCol('action_points') // 0;
-        my $max = $char->getCol('action_points_max') // 99;
+        my $max = $char->getCol('action_points_max')
+            // $self->app->config->{default_action_points};
         $char->setCol('action_points', ($ap + 1) < $max ? ($ap + 1) : $max);
     }
 

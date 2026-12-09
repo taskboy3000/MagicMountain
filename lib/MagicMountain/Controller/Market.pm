@@ -77,48 +77,21 @@ sub show ($self) {
     });
 }
 
-sub _activity_action ($self, $action, %params) {
-    my $player_id = $self->session('playerId');
-    my $season = $self->active_season;
-    my $season_id = $season ? $season->getCol('id') : undef;
-
-    my ($char_model) = @{ $self->characters->find(
-        sub { $_[0]->{account_id} eq $player_id && (!$season_id || $_[0]->{season_id} eq $season_id) }
-    ) };
-    return $self->render(json => { ok => 0, error => 'No character' }, status => 404)
-        unless $char_model;
-
-    my $m   = $self->market;
-    my $id  = $char_model->getCol('pending_activity_id');
-
-    if (!$id) {
-        if ($action ne 'begin') {
-            return $self->render(json => { ok => 0, error => 'No active market visit' }, status => 400);
-        }
-    }
-
-    if (!$id && $action ne 'begin') {
-        return $self->render(json => { ok => 0, error => 'No active market visit' }, status => 400);
-    }
-
-    my $result = eval {
-        if ($action eq 'begin') {
-            $m->begin_activity($char_model, %params);
-        } else {
-            $m->get($id)->dispatch($char_model, $action, %params);
-        }
-    };
-    if (my $err = $@) {
-        return $self->render(json => { ok => 0, error => $err }, status => 409);
-    }
-
-    $self->_render_action($result, 'market_' . $action);
+sub _market_action ($self, $action, %params) {
+    $self->_activity_action(
+        activity          => $self->market,
+        type              => 'market',
+        action            => $action,
+        params            => \%params,
+        begin_action      => 'begin',
+        no_activity_error => 'No active market visit',
+    );
 }
 
-sub begin          ($self) { $self->_activity_action('begin') }
-sub offer          ($self) { $self->_activity_action('offer', %{ $self->req->json }) }
-sub send_away      ($self) { $self->_activity_action('send_away') }
-sub accept_counter ($self) { $self->_activity_action('accept_counter') }
-sub stand_pat      ($self) { $self->_activity_action('stand_pat') }
+sub begin          ($self) { $self->_market_action('begin') }
+sub offer          ($self) { $self->_market_action('offer', %{ $self->req->json }) }
+sub send_away      ($self) { $self->_market_action('send_away') }
+sub accept_counter ($self) { $self->_market_action('accept_counter') }
+sub stand_pat      ($self) { $self->_market_action('stand_pat') }
 
 1;

@@ -30,7 +30,8 @@ sub index ($self) {
         my $banned_lookup = $self->pawn_calculator->banned_trait_lookup;
         my $items = _enriched_items($filtered, $is_secondary, $skill, $icon_base, $banned_lookup);
         my $pawn_context = ($type && $type eq 'pawn') || $view_param eq 'pawn';
-        my $pawn_ap_exhausted = ($type && $type eq 'pawn') && ($char->getCol('action_points') // 0) <= 0;
+        my $pawn_ap_exhausted = ($type && $type eq 'pawn')
+            && ($char->getCol('action_points') // 0) < $self->pawn->ap_cost_for('offer');
         $self->stash(
             items                 => $items,
             market_active         => ($type && $type eq 'market') ? 1 : 0,

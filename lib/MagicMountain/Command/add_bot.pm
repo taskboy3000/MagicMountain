@@ -48,7 +48,7 @@ sub run ($self, @args) {
             unless @match;
     }
 
-    my $bot_ap = $app->config->{default_action_points} // 20;
+    my $bot_ap = $app->config->{default_action_points};
     my $accts  = $app->accounts;
     my $chars  = $app->characters;
 

@@ -68,42 +68,23 @@ HTML
     });
 }
 
-sub _activity_action ($self, $action, %params) {
-    my $player_id = $self->session('playerId');
-    my $season = $self->active_season;
-    my $season_id = $season ? $season->getCol('id') : undef;
-
-    my ($char_model) = @{ $self->characters->find(
-        sub { $_[0]->{account_id} eq $player_id && (!$season_id || $_[0]->{season_id} eq $season_id) }
-    ) };
-    return $self->render(json => { ok => 0, error => 'No character' }, status => 404)
-        unless $char_model;
-
-    my $p   = $self->prospecting;
-    my $id  = $char_model->getCol('pending_activity_id');
-
-    if (!$id && $action ne 'begin') {
-        return $self->render(json => { ok => 0, error => 'No active expedition' }, status => 400);
-    }
-
-    my $result = eval {
-        if ($action eq 'begin') {
-            $params{resolve_url} //= $self->url_for('prospecting_resolve_event');
-            $p->begin_activity($char_model, %params);
-        } else {
-            $p->get($id)->dispatch($char_model, $action, %params);
-        }
-    };
-    if (my $err = $@) {
-        return $self->render(json => { ok => 0, error => $err }, status => 409);
-    }
-
-    $self->_render_action($result, 'prospecting_' . $action);
+sub _prospecting_action ($self, $action, %params) {
+    $self->_activity_action(
+        activity          => $self->prospecting,
+        type              => 'prospecting',
+        action            => $action,
+        params            => \%params,
+        begin_action      => 'begin',
+        no_activity_error => 'No active expedition',
+        before_begin      => sub ($c, $char, $p) {
+            $p->{resolve_url} //= $c->url_for('prospecting_resolve_event');
+        },
+    );
 }
 
-sub begin          ($self) { $self->_activity_action('begin') }
-sub push           ($self) { $self->_activity_action('push')  }
-sub stop           ($self) { $self->_activity_action('stop')  }
-sub resolve_event  ($self) { $self->_activity_action('resolve_event', %{ $self->req->json }) }
+sub begin          ($self) { $self->_prospecting_action('begin') }
+sub push           ($self) { $self->_prospecting_action('push')  }
+sub stop           ($self) { $self->_prospecting_action('stop')  }
+sub resolve_event  ($self) { $self->_prospecting_action('resolve_event', %{ $self->req->json }) }
 
 1;

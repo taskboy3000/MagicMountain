@@ -100,6 +100,40 @@ sub begin_activity ($self, $char, %params) {
     return $activity->dispatch($char, 'begin', %params);
 }
 
+# ── AP ownership ────────────────────────────────────────────────────
+# The transitions table is the single source of truth for what each action
+# costs. Availability checks (navigation tabs, idle screen, suggestions) and
+# handler guards must both derive from it — never hardcode an AP threshold
+# that duplicates an ap_cost.
+
+sub action_for ($self, $name) {
+    for my $phase (keys %{ $self->transitions // {} }) {
+        for my $action (@{ $self->transitions->{$phase} // [] }) {
+            return $action if $action->id eq $name;
+        }
+    }
+    return;
+}
+
+sub ap_cost_for ($self, $name) {
+    my $action = $self->action_for($name);
+    return $action ? $action->ap_cost : 0;
+}
+
+# What starting this activity costs a character right now. The base
+# implementation is the transitions-table cost unchanged; subclasses whose
+# entry cost can fluctuate (e.g. season daily modifiers) override this.
+# Read-side availability (navigation, idle screen, suggestions) MUST ask
+# this rather than duplicating the formula.
+sub effective_ap_cost ($self, $action_name = 'begin') {
+    return $self->ap_cost_for($action_name);
+}
+
+sub check_ap ($self, $char, $action_name) {
+    my $cost = $self->ap_cost_for($action_name);
+    die "AP exhausted" unless ($char->getCol('action_points') // 0) >= $cost;
+}
+
 sub dispatch ($self, $char, $action_name, %params) {
     my $phase = $self->phase;
 

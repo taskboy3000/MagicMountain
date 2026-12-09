@@ -78,7 +78,7 @@ sub ensure_character ($self, $account, $season) {
     ) };
 
     if (!$char_model) {
-        my $daily_ap = $self->app->config->{default_action_points} // 15;
+        my $daily_ap = $self->app->config->{default_action_points};
         $char_model = $self->app->characters->create(
             name                  => $account->getCol('username'),
             account_id            => $player_id,
@@ -165,7 +165,7 @@ sub seed_bots ($self, $season) {
     my $profiles = LoadFile($file);
     my %by_id = map { $_->{id} => $_ } @$profiles;
 
-    my $bot_ap = $bots_cfg->{action_points} // $self->app->config->{default_action_points} // 15;
+    my $bot_ap = $bots_cfg->{action_points} // $self->app->config->{default_action_points};
     my $season_id = $season->getCol('id');
     my $accts = $self->app->accounts;
     my $chars = $self->app->characters;

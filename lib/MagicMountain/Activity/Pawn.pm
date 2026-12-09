@@ -27,7 +27,7 @@ sub _pick_flavor ($self, $outcome) {
 
 sub offer ($self, $char, %params) {
     my $shed_item_id = $params{shed_item_id} or die "shed_item_id is required";
-    die "AP exhausted" unless ($char->getCol('action_points') // 0) >= 1;
+    $self->check_ap($char, 'offer');
 
     my $item = $self->app->shed->get($shed_item_id);
     die "shed item not found" unless $item;

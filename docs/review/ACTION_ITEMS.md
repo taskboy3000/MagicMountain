@@ -179,7 +179,7 @@ Nothing else on this list can be safely verified until this is fixed.
 The pattern across chunks 03/04/05: **no single owner for a decision**, so
 each decision got reimplemented wherever it was first needed. Concretely:
 
-- [ ] **P2.1 — One owner for AP costs and availability rules.** **[verified]**
+- [x] **P2.1 — One owner for AP costs and availability rules.** **[verified]**
   AP thresholds are hardcoded independently in `Navigation.pm:89-107`,
   `Idle.pm:14-15`, `Suggestion.pm`, `Controller/Pawn.pm:36-44`,
   `Controller/Shed.pm:33`; the three activity controllers each reimplement
@@ -190,6 +190,26 @@ each decision got reimplemented wherever it was first needed. Concretely:
   `RandomEvents.pm:155`, `simulate.pm:138`). Move costs into the Action
   definitions / a single Activity dispatch path; kill the `// 15` fallbacks;
   add a test per guard so divergence fails loudly.
+  **Done 2026-12-08 — single owners + shared dispatch path.**
+  (A) AP default: `config->{default_action_points}` is the sole owner; all
+  `// 15`/`// 20`/`// 99` fallbacks deleted (SeasonManager, DailyMaintenance,
+  RandomEvents, MarketVisit refund cap, add_bot); `simulate.pm` now uses the
+  config value too — sims previously measured a different AP economy (15)
+  than production (20). `Model/Character` gained `AP_MAX_FALLBACK` used only
+  inside its own validate/validate_save. (B) AP costs: the transitions table
+  is the single source; `Activity` gained `action_for`/`ap_cost_for`/
+  `check_ap`/`effective_ap_cost`, and `Prospecting::begin_ap_cost` owns the
+  season-modified entry cost. Read sides (Navigation tabs, Idle screen,
+  Suggestion) and handler guards all derive from it — Navigation now honors
+  the season modifier it previously ignored (hardcoded 2). (C) Guards: one
+  shared `Controller::_activity_action(%opts)` replaces the three copies;
+  the one-activity-at-a-time guard (previously Pawn-only) now protects
+  Market and Prospecting against silently orphaning an in-flight activity;
+  Market/Prospecting also gained the session-expiry-checked character
+  lookup (raw `session('playerId')` bypassed it before). Pawn's lazy-create
+  preserved via `lazy_create_action => 'offer'`. New `t/ap_ownership.t`
+  (12 subtests): cost derivation, season modifiers, read/write boundary
+  agreement, and per-guard rejection with no-orphan/no-AP-spend assertions.
 
 - [ ] **P2.2 — Retire or complete `MagicMountain::Action`.** **[verified]**
   12-line class declaring six fields; `requirements`, `executor`, `logger`,

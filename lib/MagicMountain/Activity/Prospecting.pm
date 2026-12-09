@@ -202,10 +202,18 @@ sub _artifact_view ($self, $artifact) {
 
 # ── begin ─────────────────────────────────────────────────────────────
 
-sub begin ($self, $char, %params) {
+# Single owner of "what does starting an expedition cost today": the
+# transitions-table base cost, overridden by any season daily modifier.
+# begin, navigation, the idle screen, and suggestions all ask this.
+sub begin_ap_cost ($self) {
+    my $base   = $self->ap_cost_for('begin');
     my $season = $self->app->can('active_season') ? $self->app->active_season : undef;
-    my $default_ap = $self->{_current_action}->ap_cost;
-    my $ap_cost = $season ? $season->daily_modifier('prospect_ap_cost', $default_ap) : $default_ap;
+    return $season ? $season->daily_modifier('prospect_ap_cost', $base) : $base;
+}
+
+sub begin ($self, $char, %params) {
+    my $season  = $self->app->can('active_season') ? $self->app->active_season : undef;
+    my $ap_cost = $self->begin_ap_cost;
     die "AP exhausted" unless ($char->getCol('action_points') // 0) >= $ap_cost;
 
     # Check for random event FIRST — if one fires, it replaces the artifact draw
