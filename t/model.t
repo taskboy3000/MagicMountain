@@ -519,4 +519,51 @@ subtest 'shared-table: defer on parent, save on child, flush writes all' => sub 
     is(scalar @v20, 1, 'child2 present');
 };
 
+subtest 'load cache does not skip reads after table death' => sub {
+    # Regression (2026-12-09, first observed as a flake in
+    # t/advisories_suggestion.t): the load cache was keyed by the memory
+    # address of the table hashref and entries outlived the table itself.
+    # A temporary model would write the file and die, leaving a dangling
+    # mtime:size entry; a fresh model whose table landed on the freed
+    # address would match that entry for an unchanged file and skip the
+    # read entirely — returning an empty table. Entries now carry a weak
+    # reference to their table, so a dead table invalidates the entry.
+    #
+    # The bug needs the allocator to hand the fresh model's table the
+    # exact address of a recently freed one. That is allocator-dependent
+    # and cannot be forced inside this process's heap, so the reproducer
+    # runs in a child process with a fresh heap, where the reuse happens
+    # within a couple of iterations. On the unfixed code the child exits
+    # 1 (a load was skipped and the table came back empty); on the fixed
+    # code every trial sees the saved row.
+    my $lib = "$FindBin::Bin/../lib";
+    my $child = <<'PERL';
+use strict;
+use warnings;
+use MagicMountain::Model;
+use File::Temp qw(tempdir);
+
+my $dir = tempdir(CLEANUP => 1);
+my $file = "$dir/state.json";
+
+for my $trial (1 .. 200) {
+    # A throwaway model writes the file, then dies — the shape that
+    # triggered the flake: create a record via a temporary model, then
+    # load the same file through a fresh one.
+    MagicMountain::Model->new(file => $file)->create(id => 'row')->save;
+    my $m = MagicMountain::Model->new(file => $file);
+    $m->load;
+    my @rows = grep { ref $_ eq 'HASH' } values %{ $m->table };
+    if (@rows != 1) {
+        print "BUG: trial $trial saw ", scalar(@rows),
+            " rows (stale load-cache skip)\n";
+        exit 1;
+    }
+}
+exit 0;
+PERL
+    my $rc = system($^X, "-I$lib", '-e', $child);
+    is($rc, 0, 'stale-cache reproducer: fresh model always sees the saved row');
+};
+
 done_testing;

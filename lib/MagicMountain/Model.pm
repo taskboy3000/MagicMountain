@@ -8,11 +8,47 @@ use IO::Handle;
 use Modern::Perl;
 use Mojo::Base '-base', '-signatures';
 use Mojo::JSON ('encode_json', 'decode_json');
+use Scalar::Util qw(refaddr weaken);
 use Time::HiRes;
 use UUID::Tiny (':std');
 
-my %_mtime_for;
-my %_deferred_for;
+# Load/defer caches keyed by the memory address of the model's table
+# hashref. Addresses get recycled: an entry that outlives its table and is
+# then keyed over by a new table at the same address would make load() skip
+# a needed read (empty table) or _saveTable() skip a needed write (lost
+# update) — a rare, allocation-history-dependent flake (first hit in
+# t/advisories_suggestion.t, 2026-12-09). Entries therefore carry a weak
+# reference to their table: when the table dies, the entry is stale and is
+# ignored.
+my %_mtime_for;    # refaddr(table) => [ $weak_table, "$mtime:$size" ]
+my %_deferred_for; # refaddr(table) => [ $weak_table, 1 ]
+
+# Read a cache entry: returns the stored value only when the entry's table
+# is still the live table at this address. Stale entries (dead weakref) are
+# deleted and reported as absent.
+sub _cache_read ($self, $store) {
+    my $key = refaddr($self->table);
+    my $entry = $store->{$key};
+    return unless $entry;
+    my ($weak, $value) = @$entry;
+    if (!ref $weak || refaddr($weak) != $key) {
+        delete $store->{$key};
+        return;
+    }
+    return $value;
+}
+
+# Write a cache entry, holding the table only as strongly as a weak ref.
+sub _cache_write ($self, $store, $value) {
+    my $key = refaddr($self->table);
+    my $weak = $self->table;
+    weaken $weak;
+    $store->{$key} = [ $weak, $value ];
+}
+
+sub _cache_delete ($self, $store) {
+    delete $store->{ refaddr($self->table) };
+}
 
 has 'file' => sub ($self) {
     die("Add a path to the state file");
@@ -89,7 +125,7 @@ sub validate ($self, $columnName, $value) { 1 }  # no-op base
 sub validate_save ($self) { 1 }
 
 sub reload ($self) {
-    delete $_mtime_for{0+$self->table};
+    $self->_cache_delete(\%_mtime_for);
     $self->load;
 }
 
@@ -100,10 +136,10 @@ sub hasCol ($self, $columnName) {
 # Load all data from $self->file
 sub load ($self) {
     my $start = Time::HiRes::time;
-    my $key = 0+$self->table;
     my $stat = -e $self->file ? [stat $self->file] : undef;
     my $sig = $stat ? "$stat->[9]:$stat->[7]" : '0:0';  # mtime:size
-    return 1 if defined $_mtime_for{$key} && $_mtime_for{$key} eq $sig;
+    my $cached = $self->_cache_read(\%_mtime_for);
+    return 1 if defined $cached && $cached eq $sig;
 
     if ($stat) {
         my $content = read_file($self->file);
@@ -118,7 +154,7 @@ sub load ($self) {
         %{ $self->table } = %{ $data };
     }
 
-    $_mtime_for{$key} = $sig;
+    $self->_cache_write(\%_mtime_for, $sig);
     my $elapsed = (Time::HiRes::time - $start) * 1000;
     $self->_log_debug('load', sprintf('%.1fms', $elapsed),
         scalar(keys %{$self->table}), 'records') if $stat;
@@ -127,7 +163,7 @@ sub load ($self) {
 
 # Only saves the table in its current form
 sub _saveTable ($self) {
-    return 1 if $_deferred_for{0+$self->table};
+    return 1 if $self->_cache_read(\%_deferred_for);
 
     my $start = Time::HiRes::time;
 
@@ -150,7 +186,7 @@ sub _saveTable ($self) {
     }
 
     my $stat = [stat $self->file];
-    $_mtime_for{0+$self->table} = "$stat->[9]:$stat->[7]";
+    $self->_cache_write(\%_mtime_for, "$stat->[9]:$stat->[7]");
 
     my $elapsed = (Time::HiRes::time - $start) * 1000;
     $self->_log_debug('_saveTable', sprintf('%.1fms', $elapsed),
@@ -185,7 +221,6 @@ sub create ($self, %params) {
 
 # Persist this one $self->data record to $self->file
 sub save ($self) {
-    my $key = 0+$self->table;
     my $disk_ver = $self->_read_version_from_disk;
     if (defined $self->{_loaded_version} && defined $disk_ver
         && $self->{_loaded_version} != $disk_ver) {
@@ -193,7 +228,8 @@ sub save ($self) {
     }
     my $stat = -e $self->file ? [stat $self->file] : undef;
     my $sig = $stat ? "$stat->[9]:$stat->[7]" : '0:0';
-    $self->load unless defined $_mtime_for{$key} && $_mtime_for{$key} eq $sig;
+    my $cached = $self->_cache_read(\%_mtime_for);
+    $self->load unless defined $cached && $cached eq $sig;
     return $self->_saveTable unless keys %{ $self->row };
 
     if (!$self->row->{id}) {
@@ -308,13 +344,14 @@ sub save_table ($self) {
 }
 
 sub defer_saves ($self) {
-    $_deferred_for{0+$self->table} = 1;
+    $self->_cache_write(\%_deferred_for, 1);
 }
 
 sub flush ($self) {
-    my $key = 0+$self->table;
-    return unless delete $_deferred_for{$key};
-    $self->_saveTable;
+    my $was_deferred = $self->_cache_read(\%_deferred_for);
+    return unless $was_deferred;
+    $self->_cache_delete(\%_deferred_for);
+    return $self->_saveTable;
 }
 
 sub sync_row ($self) {
