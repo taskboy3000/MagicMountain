@@ -230,15 +230,29 @@ each decision got reimplemented wherever it was first needed. Concretely:
   Helper::ActivityValueLabel row (misnamed; purpose text sat in the
   "Must NEVER Hold" column).
 
-- [ ] **P2.3 — Split `Activity/MarketVisit.pm` (1,248 lines).** **[verified]**
+- [x] **P2.3 — Split `Activity/MarketVisit.pm` (1,248 lines).** **[verified]**
   The repo's gravity well. `_do_sale` (:946-1211) contains two near-parallel
   ~120-line sale paths duplicating scrap/score mutation, faction influence,
   disposition recording, and transcript writes. Extract negotiation rules
   into a service with the activity as thin dispatcher. **This is also the
   prerequisite for gameplay D2** — you cannot safely rebalance an economy
   whose rules live in one 1,248-line class.
+  **Done 2026-12-09 — `Service::Market` owns the bazaar economy rules.**
+  New 417-line service (`lib/MagicMountain/Service/Market.pm`): customer
+  construction, budget rolls, negotiation/sale settlement (`settle_sale` is
+  the single settlement brain), pressure state, and view-model rules. Pure
+  computation — zero setCol/save/delete, `factions` passed explicitly,
+  `has app => sub { die "app is required" }`. `Activity::MarketVisit` is a
+  thin dispatcher (~1,009 lines) owning phases, AP, persistence, and
+  transcript via `_log_event`; thin delegation wrappers kept for test
+  compatibility. RNG-order contract: `roll_base_budget()` drawn BEFORE the
+  portrait draw (budget `rand(30)` precedes portrait), passed into
+  `build_customer` as `base_budget` — verified baseline-equal. New
+  `t/service_market.t` + existing market suites green (46 market tests,
+  full suite 1,178 tests at the time). Coverage: Service::Market 94.7%
+  stmt / 100% sub.
 
-- [ ] **P2.4 — Pull controller overreach back into services.** **[verified]**
+- [x] **P2.4 — Pull controller overreach back into services.** **[verified]**
   `Sessions.pm` (395 lines) holds auth policy incl. `_clear_nav_state`
   mutating a character (:329); `Market.pm:40-45` maps irritation → portrait
   moods and mutates customer state on GET; `Shed.pm:69-71,108-110` duplicates
@@ -248,6 +262,55 @@ each decision got reimplemented wherever it was first needed. Concretely:
   `RandomEvents` effect handlers mutate live characters/seasons directly
   (:116, :158, :213-216). Each is a small extraction; do them behind the
   revived CI web tests (P0.1).
+  **Done 2026-12-09 — all seven sites extracted or deleted.**
+  1. **Sessions**: `Service::Authentication::end_session($player_id)` owns
+     session teardown (session record delete + character `current_view`
+     clear); `destroy`/`logout` are thin (call it, add audit event, then
+     transport). `_clear_nav_state` deleted.
+  2. **Market view rules**: `Service::Market` gains `portrait_mood`,
+     `faction_icon_url` (URL base passed in — no url_for in services), and
+     `budget_reveal`; `MarketVisit` keeps thin delegations next to
+     `budget_pressure_state`; `Controller::Market::show` rewired.
+  3. **Shed**: banned-trait loop extracted as
+     `PawnCalculator::item_is_banned($behaviors, $lookup)`; `has_banned_items`
+     and both Shed item-view helpers use it (helpers became controller
+     methods to reach the calculator).
+  4. **Game.pm**: the `activityPhase`/`active_phase` stash was dead —
+     produced, stashed, consumed nowhere (templates/JS/tests all clean).
+     Deleted the raw-switch block and the stash; no extraction needed.
+  5. **Prospecting**: inline event-choice heredoc moved to
+     `templates/prospecting/event_choice.html.ep`.
+  6. **Season recap**: new `Service::SeasonRecap::build_report` owns the
+     report builder (moved verbatim, incl. the `_archived_player_count`
+     fallback); `Controller::Season::recap` calls the service; the
+     `SeasonRecord` model is slimmed to columns. New `t/service_season_recap.t`
+     (5 subtests) covers dominated/fragmented markets, rank-band fallback,
+     and logger wiring; `t/season_recap.t` web tests unchanged and green.
+     Note: faction-event sections are still regenerated randomly per recap
+     visit (behavior preserved); the durable fix is storing them at
+     finalization — candidate for P3 discussion.
+  7. **RandomEvents**: persistence contract documented in the service
+     header (handlers mutate live objects, never persist; callers save —
+     MarketVisit/Prospecting begin+resolve, DailyMaintenance run_day).
+     Market-visit events verified to use only `scrap_delta` (no lost
+     customer-hash mutation). Deleted the dead no-op `apply_effects` call in
+     `DailyMaintenance` (draw() returns a summary hash with no `effects`
+     key; effects are already applied inline in draw).
+  **Bonus fix — `Model` load-cache address-reuse bug (flake root cause).**
+  The first `make ci-check` after this work failed once in
+  `t/advisories_suggestion.t` (climate_finds advisory missing). Root cause
+  was pre-existing and unrelated to P2.4: the load cache (`%_mtime_for`,
+  `%_deferred_for`) is keyed by the table hashref's memory address and
+  entries outlived the table. A throwaway model would write a file and die,
+  leaving a dangling mtime:size entry; a fresh model whose table landed on
+  the freed address matched it for an unchanged file and skipped the read —
+  empty table, silent no-op in `set_climate`, missing advisory. Fixed by
+  giving every cache entry a weak reference to its table (dead table ⇒
+  stale entry ignored); `flush` semantics preserved (no-op when not
+  deferred). Regression test in `t/model.t` runs the reproducer in a child
+  process (fresh heap): old code exits 1 at trial 2 ("saw 0 rows"), fixed
+  code passes 200/200. Advisories test stable over 10 consecutive runs;
+  full suite 81 files / 1,190 tests green; `make ci-check` exit 0.
 
 - [x] **P2.5 — View models for templates; no app access, no rand().**
   **[verified]** `templates/pawn/broker.html.ep:15,30-34,43` reaches into

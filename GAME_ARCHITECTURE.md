@@ -310,7 +310,7 @@ critical invariant — the "May Hold" column is implied by module name.
 | **Model::Session** | Game logic, character data |
 | **Model::Activity** | Game logic, activity domain rules, character data |
 | **Model::ArtifactDisposition** | Game logic, character data |
-| **Model::SeasonRecord** | Game logic, season data |
+| **Model::SeasonRecord** | Game logic, narrative/report generation (columns only — report assembly owned by `Service::SeasonRecap`) |
 | **Model::Pressure** | Game logic, market state, character data |
 | **Model::AuditLog** | Game logic, character data |
 | **Nav** (Controller::Nav) | Game logic, character data |
@@ -324,7 +324,8 @@ critical invariant — the "May Hold" column is implied by module name.
 | **Service::SeasonManager** | — |
 | **Service::Suggestion** | Game rules, persistence operations |
 | **Service::RandomEvents** | Character models, Market, Faction objects, transcript references, persistence operations |
-| **Service::Authentication** | Direct persistence (mutates Account columns via Account model API), session management, character data, game logic |
+| **Service::SeasonRecap** | Persistence writes, game state mutation. Read-only recap report builder: reads record snapshot columns and faction definitions, returns sections for `Controller::Season::recap`. The faction_event section is still regenerated randomly per recap visit; persisting it at finalization (deterministic recap) is future work. |
+| **Service::Authentication** | Game logic, direct table access (all writes go through Account/Session/Character model APIs), URL construction, view assembly. Owns account lifecycle (creation, login, tokens, recovery, ban/unban) and session teardown (`end_session`: session record delete + character navigation-state clear). |
 | **Service::BotRunner** | (removed — replaced by `Command::bot_turn`) |
 | **Service::Dominance** | Character data, market negotiation state, persistence (read-only — writes via season model API) |
 | **Service::PvP** | Character state mutation outside of `apply_pressure`, market negotiation logic |

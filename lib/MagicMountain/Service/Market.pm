@@ -319,6 +319,44 @@ sub budget_pressure_state ($self, $customer) {
     return { state => $state, display => $display, pct => $pct };
 }
 
+# ── View-model rules ─────────────────────────────────────────────────
+# Read-side presentation rules that used to live in Controller::Market.
+# The controller decides transport (fragment vs JSON) and computes URLs;
+# these rules decide what the customer looks like.
+
+# Irritation → portrait mood. The customer build carries irritation as a
+# plain integer (0..10 range via effects); the portrait SVGs come in
+# happy/neutral/mad variants.
+sub portrait_mood ($self, $customer) {
+    my $irritation = $customer->{irritation} // 0;
+    return $irritation <= 1 ? 'happy'
+         : $irritation <= 3 ? 'neutral'
+         : 'mad';
+}
+
+# Resolve a faction's icon URL from the faction definitions. The image
+# base URL is pre-computed by the caller (services never call url_for).
+sub faction_icon_url ($self, $factions, $faction_id, $image_base) {
+    return unless $faction_id;
+    for my $f (@{ $factions // [] }) {
+        next unless ($f->{id} // '') eq $faction_id;
+        return $f->{icon} ? $image_base . '/' . $f->{icon} : undef;
+    }
+    return;
+}
+
+# Budget reveal: experienced sellers (skill_selling >= 3) see the
+# customer's budget window before offering. Returns the extra view keys
+# (empty hash when the reveal does not apply) so the controller can
+# splice them into the customer view.
+sub budget_reveal ($self, $customer, $sell) {
+    return () unless ($sell // 0) >= 3;
+    return (
+        budget_min => $customer->{soft_budget},
+        budget_max => $customer->{absolute_budget},
+    );
+}
+
 # ── Sale settlement ──────────────────────────────────────────────────
 # The single settlement brain. Both former sale paths (maxed-out and
 # normal) ran duplicate scrap/score/standing/faction-state blocks; this

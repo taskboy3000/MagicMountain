@@ -26,6 +26,16 @@ sub banned_trait_lookup ($self) {
     return +{ map { $_ => 1 } @banned };
 }
 
+# Single-item banned-trait rule: does any behavior on this item's list
+# appear in a banned_trait_lookup? One home for the rule — the stock
+# check below and Controller::Shed's item views both use it.
+sub item_is_banned ($self, $behaviors, $lookup) {
+    for my $b (@{ $behaviors // [] }) {
+        return 1 if $lookup->{$b};
+    }
+    return 0;
+}
+
 sub has_banned_items ($self, $char) {
     my $lookup = $self->banned_trait_lookup;
     return 0 unless keys %$lookup;
@@ -33,10 +43,7 @@ sub has_banned_items ($self, $char) {
         sub { $_[0]->{char_id} eq $char->getCol('id') }
     );
     for my $item (@$items) {
-        my $behaviors = $item->getCol('behaviors') // [];
-        for my $b (@$behaviors) {
-            return 1 if $lookup->{$b};
-        }
+        return 1 if $self->item_is_banned($item->getCol('behaviors'), $lookup);
     }
     return 0;
 }

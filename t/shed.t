@@ -7,6 +7,7 @@ use TestEnv;
 
 use MagicMountain::Model::ShedItem;
 use MagicMountain::Controller::Shed;
+use MagicMountain::Service::PawnCalculator;
 
 my $D = {
     fresh_multiplier    => 1.0,
@@ -42,7 +43,11 @@ subtest '_item_view structure' => sub {
         has_evolved         => 0,
     );
 
-    my $v = MagicMountain::Controller::Shed::_item_view($item);
+    # _item_view is a controller method now (it reaches pawn_calculator
+    # for the banned-trait rule); stand up a minimal self for it.
+    my $calc = MagicMountain::Service::PawnCalculator->new(app => bless {}, 'FakeApp');
+    my $ctrl = bless { pawn_calculator => $calc }, 'MagicMountain::Controller::Shed';
+    my $v = $ctrl->_item_view($item);
     is $v->{id},                  'i1',              'id';
     is $v->{artifact_id},         'thermal_box_001',  'artifact_id';
     is $v->{condition},           'settling',         'condition';

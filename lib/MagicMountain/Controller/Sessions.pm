@@ -343,17 +343,6 @@ sub _read_remember_cookie ($self) {
     return { account_id => $account_id, token => $token };
 }
 
-sub _clear_nav_state ($self, $player_id) {
-    return unless $player_id;
-    $self->characters->load;
-    my ($char) = @{ $self->characters->find(
-        sub { $_[0]->{account_id} eq $player_id }
-    ) };
-    return unless $char;
-    $char->nullCol('current_view');
-    $char->save;
-}
-
 sub token_prompt ($self) {
     my $format = $self->param('_format') // '';
     $self->stash(display_name => $self->param('display_name') // '',
@@ -387,25 +376,25 @@ sub credentials ($self) {
     $self->render('sessions/credentials', layout => undef);
 }
 
-sub destroy ($self) {
+# Shared teardown for both logout transports (P2.4 — destroy and logout
+# were near-identical copies). Session teardown policy lives in
+# Service::Authentication::end_session; this only adds the audit event.
+sub _end_session ($self) {
     my $player_id = $self->session('playerId');
     if ($player_id) {
-        $self->_clear_nav_state($player_id);
-        $self->session_store->delete_by_player_id($player_id);
+        $self->auth_service->end_session($player_id);
         $self->audit_log->log('logout', player_id => $player_id);
     }
     $self->session(expires => 1);
+}
+
+sub destroy ($self) {
+    $self->_end_session;
     $self->render(json => { ok => 1 });
 }
 
 sub logout ($self) {
-    my $player_id = $self->session('playerId');
-    if ($player_id) {
-        $self->_clear_nav_state($player_id);
-        $self->session_store->delete_by_player_id($player_id);
-        $self->audit_log->log('logout', player_id => $player_id);
-    }
-    $self->session(expires => 1);
+    $self->_end_session;
     $self->redirect_to('game');
 }
 

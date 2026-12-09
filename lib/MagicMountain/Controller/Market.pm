@@ -14,16 +14,6 @@ sub show ($self) {
     my $c = $activity->customer;
 
     my $pressure = $c ? $activity->budget_pressure_state($c) : undef;
-    my $faction_icon_url;
-    if ($c->{faction_id}) {
-        my $factions = $self->app->factions_data // [];
-        for my $f (@$factions) {
-            if ($f->{id} eq $c->{faction_id}) {
-                $faction_icon_url = $f->{icon} ? $self->url_for('/images') . '/' . $f->{icon} : undef;
-                last;
-            }
-        }
-    }
 
     # Read-only: GET must not mutate state (P1.1). The message lifecycle is
     # owned by the write side — a new offer clears last_message/last_sale
@@ -36,11 +26,12 @@ sub show ($self) {
     my $sell = $char->getCol('skill_selling') // 0;
     my $portrait_url;
     if ($c && $c->{portrait_id}) {
-        my $mood = ($c->{irritation} // 0) <= 1 ? 'happy'
-                 : ($c->{irritation} // 0) <= 3 ? 'neutral'
-                 : 'mad';
+        my $mood = $activity->portrait_mood($c);
         $portrait_url = $self->url_for('/images') . '/portraits/' . $c->{portrait_id} . '_' . $mood . '.svg';
     }
+    my $faction_icon_url = $c
+        ? $activity->faction_icon_url($self->app->factions_data, $c->{faction_id}, $self->url_for('/images'))
+        : undef;
     my $customer = $c ? MagicMountain::Customer->new({
         %$c,
         portrait_url     => $portrait_url,
@@ -49,10 +40,7 @@ sub show ($self) {
         pressure_label   => $pressure ? $pressure->{display} : undef,
         last_sale        => $last_sale,
         last_message     => $last_message,
-        ($sell >= 3 ? (
-            budget_min => $c->{soft_budget},
-            budget_max => $c->{absolute_budget},
-        ) : ()),
+        $activity->budget_reveal($c, $sell),
     }) : undef;
 
     my $send_away_url     = $self->url_for('market_send_away');

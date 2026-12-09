@@ -5,6 +5,19 @@ use YAML::XS qw(LoadFile);
 
 has app => undef;
 
+# ── Persistence contract ─────────────────────────────────────────────
+# Effect handlers mutate the live objects in $ctx (character, artifact
+# hash, season) in memory and NEVER persist — draw()/apply_effects()/
+# apply_choice() own no saves. Callers are responsible for saving every
+# object they passed in, after the call returns:
+#
+#   Activity::Prospecting::begin / resolve  → $char->save
+#   Activity::MarketVisit::begin            → $char->save
+#   Service::DailyMaintenance::run_day      → $season->save
+#
+# do not add persistence here: services compute, callers persist (see
+# GAME_ARCHITECTURE.md §4, Service::RandomEvents row).
+
 # Per-pool per-trigger probability that any event fires.
 # YAML weights control which event; this controls whether.
 has event_chance => sub { +{

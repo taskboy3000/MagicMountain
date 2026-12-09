@@ -20,17 +20,7 @@ sub show ($self) {
         my $format = $self->param('_format');
         if ($format && $format eq 'fragment') {
             $self->stash(event_text => $pending->{text}, choices => $pending->{choices});
-            return $self->render(inline => <<~'HTML', layout => undef);
-              <div class="mm-panel">
-                <div class="mm-panel-header">EVENT</div>
-                <div class="mm-panel-body">
-                  <p class="mm-text-amber" style="font-size:0.72rem;text-transform:uppercase;letter-spacing:0.05em"><%= $event_text %></p>
-                  <div class="mm-flex-center" style="gap:0.5rem;margin-top:0.5rem">
-                  %= include 'components/action_buttons', actions => $choices
-                  </div>
-                </div>
-              </div>
-HTML
+            return $self->render('prospecting/event_choice', layout => undef);
         }
         return $self->render(json => {
             ok     => 1,

@@ -26,6 +26,7 @@ has season_manager   => sub { shift->app->season_manager };
 has skill_training   => sub { shift->app->skill_training };
 has random_events    => sub { shift->app->random_events };
 has character_view   => sub { shift->app->character_view };
+has season_recap     => sub { shift->app->season_recap };
 has navigation       => sub { shift->app->navigation };
 has suggestion       => sub { shift->app->suggestion };
 has account_deletion => sub { shift->app->account_deletion };

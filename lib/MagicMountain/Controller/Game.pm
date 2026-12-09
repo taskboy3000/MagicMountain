@@ -34,25 +34,6 @@ sub show ($self) {
     my $skills           = $self->character_view->player_skills($char_model);
     my $shed_items       = $self->character_view->shed_items($char_model);
 
-    my $activityPhase = '';
-    my $id = $char_model->getCol('pending_activity_id');
-    if ($id) {
-        $self->prospecting->load;
-        if (my $row = $self->prospecting->get($id)) {
-            my $type = $row->getCol('type') // '';
-            my $activity;
-            if ($type eq 'prospecting') {
-                $activity = $self->prospecting->get($id);
-            } elsif ($type eq 'market_visit') {
-                $activity = $self->market->get($id);
-            }
-
-            if ($activity && $activity->phase) {
-                $activityPhase = $activity->phase;
-            }
-        }
-    }
-
     my $active_season = $self->active_season;
     my $season_number = $active_season ? ($active_season->getCol('label') // '1') : '1';
 
@@ -103,7 +84,6 @@ sub show ($self) {
                 scrap             => $char_model->getCol('scrap') // 0,
                 action_points     => $char_model->getCol('action_points') // 0,
                 action_points_max => $char_model->getCol('action_points_max') // $self->app->config->{default_action_points},
-                active_phase      => $activityPhase,
                 artifact_json     => $prospecting_view ? encode_json($prospecting_view) : 'null',
                 unit_status       => $self->_unit_status,
                 admin_email       => $self->app->config->{admin_email} // '',

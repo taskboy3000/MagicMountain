@@ -28,7 +28,7 @@ sub index ($self) {
         my $skill = $char->getCol('skill_prospecting') // 0;
         my $icon_base = $self->url_for('/images');
         my $banned_lookup = $self->pawn_calculator->banned_trait_lookup;
-        my $items = _enriched_items($filtered, $is_secondary, $skill, $icon_base, $banned_lookup);
+        my $items = $self->_enriched_items($filtered, $is_secondary, $skill, $icon_base, $banned_lookup);
         my $pawn_context = ($type && $type eq 'pawn') || $view_param eq 'pawn';
         my $pawn_ap_exhausted = ($type && $type eq 'pawn')
             && ($char->getCol('action_points') // 0) < $self->pawn->ap_cost_for('offer');
@@ -58,19 +58,16 @@ sub index ($self) {
     my $offer_url_json = $pawn_context ? $self->url_for('pawn_offer') : $self->url_for('market_offer');
     $self->render(json => {
         ok    => 1,
-        shed  => [ map { _item_view($_, $market_active, $offer_url_json, $icon_base, $pc, $banned_lookup_json) } @$filtered ],
+        shed  => [ map { $self->_item_view($_, $market_active, $offer_url_json, $icon_base, $pc, $banned_lookup_json) } @$filtered ],
         total => scalar @$all,
         count => scalar @$filtered,
         _self => { actions => [] },
     });
 }
 
-sub _item_view ($item, $market_active = 0, $offer_url = undef, $icon_base = '', $pending_counter = undef, $banned_lookup = {}) {
+sub _item_view ($self, $item, $market_active = 0, $offer_url = undef, $icon_base = '', $pending_counter = undef, $banned_lookup = {}) {
     my $behaviors = $item->getCol('behaviors') // [];
-    my $banned = 0;
-    for my $b (@$behaviors) {
-        if ($banned_lookup->{$b}) { $banned = 1; last; }
-    }
+    my $banned = $self->pawn_calculator->item_is_banned($behaviors, $banned_lookup);
     my $v = {
         id                  => $item->getCol('id'),
         artifact_id         => $item->getCol('artifact_id'),
@@ -101,15 +98,12 @@ sub _item_view ($item, $market_active = 0, $offer_url = undef, $icon_base = '', 
     return $v;
 }
 
-sub _enriched_items ($items, $is_secondary, $skill, $icon_base, $banned_lookup = {}) {
+sub _enriched_items ($self, $items, $is_secondary, $skill, $icon_base, $banned_lookup = {}) {
     my @out;
     for my $item (@$items) {
         my $aid = $item->getCol('artifact_id');
         my $behaviors = $item->getCol('behaviors') // [];
-        my $banned = 0;
-        for my $b (@$behaviors) {
-            if ($banned_lookup->{$b}) { $banned = 1; last; }
-        }
+        my $banned = $self->pawn_calculator->item_is_banned($behaviors, $banned_lookup);
         push @out, {
             id          => $item->getCol('id'),
             label       => $aid,

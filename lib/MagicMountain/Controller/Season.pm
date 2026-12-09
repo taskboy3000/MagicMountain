@@ -33,7 +33,9 @@ sub recap ($self) {
     my $season_label = $season->getCol('label');
     my $logger = sub ($event) { $self->app->log_event($event, 'season') };
 
-    my ($sections, $standing_rows) = $rec->build_season_report($factions, $logger);
+    my ($sections, $standing_rows) = $self->season_recap->build_report(
+        $rec, factions => $factions, logger => $logger,
+    );
     $self->stash(
         sections      => $sections,
         season_label  => $season_label,

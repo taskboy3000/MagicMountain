@@ -47,6 +47,7 @@ use MagicMountain::Service::PawnCalculator;
 use MagicMountain::Service::PvP;
 use MagicMountain::Service::RandomEvents;
 use MagicMountain::Service::SeasonManager;
+use MagicMountain::Service::SeasonRecap;
 use MagicMountain::Service::SkillTraining;
 use MagicMountain::Service::Suggestion;
 
@@ -280,6 +281,10 @@ has pawn_calculator => sub ($self) {
 
 has character_view => sub ($self) {
     MagicMountain::Service::CharacterView->new(app => $self);
+};
+
+has season_recap => sub ($self) {
+    MagicMountain::Service::SeasonRecap->new(app => $self);
 };
 
 has daily_maintenance => sub ($self) {

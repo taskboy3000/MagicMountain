@@ -79,10 +79,10 @@ sub run_day ($self, $maint) {
             },
         );
         if ($global_event) {
-            $self->app->random_events->apply_effects(
-                $global_event, 'global',
-                { season => $season, faction_state => $fs },
-            );
+            # draw() applied the event's effects inline against the same
+            # $ctx (live $season) — no second apply pass here; it used to
+            # re-enter apply_effects on the returned summary hash, which
+            # carries no 'effects' key and was a silent no-op (P2.4).
             $season->setCol('global_event_text', $global_event->{text});
             $self->app->log->info(
                 sprintf("Global event [%s]: %s", $global_event->{id}, $global_event->{text})

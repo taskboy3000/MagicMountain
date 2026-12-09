@@ -201,4 +201,23 @@ sub unban ($self, $account) {
     $account->save;
 }
 
+# Session teardown policy, in one place (P2.4 — Controller::Sessions used
+# to reimplement this in both destroy and logout, including a character
+# mutation that did not belong in a controller). Ends the player's session
+# record and clears the character's navigation state so the next login
+# starts from a clean view. Audit logging stays with the caller: it is a
+# transport concern, and the two callers log different events.
+sub end_session ($self, $player_id) {
+    return unless $player_id;
+    $self->app->session_store->load;
+    $self->app->session_store->delete_by_player_id($player_id);
+    $self->app->characters->load;
+    my ($char) = @{ $self->app->characters->find(
+        sub { $_[0]->{account_id} eq $player_id }
+    ) };
+    return unless $char;
+    $char->nullCol('current_view');
+    $char->save;
+}
+
 1;

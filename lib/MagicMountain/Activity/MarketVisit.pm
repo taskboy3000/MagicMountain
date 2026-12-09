@@ -605,6 +605,15 @@ sub budget_pressure_state ($self, $customer) {
     return $self->rules->budget_pressure_state($customer);
 }
 
+# Public read-side view rules for Controller::Market (portrait mood,
+# faction icon, budget reveal). The rules live in Service::Market; the
+# controller computes URLs and decides transport.
+sub portrait_mood      ($self, $customer) { return $self->rules->portrait_mood($customer) }
+sub faction_icon_url   ($self, $factions, $faction_id, $image_base) {
+    return $self->rules->faction_icon_url($factions, $faction_id, $image_base);
+}
+sub budget_reveal      ($self, $customer, $sell) { return $self->rules->budget_reveal($customer, $sell) }
+
 # Keep the old private names as thin delegations — tests and any
 # in-tree caller keep working; the rule itself lives in the service.
 sub _dynamic_multiplier ($self, @args) { return $self->rules->dynamic_multiplier(@args) }
