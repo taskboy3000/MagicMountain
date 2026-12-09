@@ -3,7 +3,7 @@ use Mojo::Base '-base', '-signatures';
 
 my %ACCEPT_CUSTOMER = (
     hoarder          => sub ($cust, $p) { 0 },
-    faction_loyalist => sub ($cust, $p) { ($cust->{faction} // '') eq ($p->{faction} // '') },
+    faction_loyalist => sub ($cust, $p) { ($cust->{faction_id} // '') eq ($p->{faction} // '') },
     default          => sub ($cust, $p) { 1 },
 );
 

@@ -130,13 +130,27 @@ Nothing else on this list can be safely verified until this is fixed.
   `t/bot_window_fence.t` (epoch tagging, 503 after rollover, fresh-epoch
   re-login, human parity). Full suite 77 files / 887 tests green.
 
-- [ ] **P1.4 — Fix or delete `Bot/SellPolicy.pm:6` `faction_loyalist`.**
+- [x] **P1.4 — Fix or delete `Bot/SellPolicy.pm:6` `faction_loyalist`.**
   **[verified]** Compares `$cust->{faction}` — a key that never exists
   (customers carry `faction_id`; `Customer.pm` columns confirm). Broken in
   either direction, and currently dead content (no profile selects it).
   Decide: fix the key + wire a profile (pairs with gameplay D2), or delete.
   Also root-cause `bin/check_loyalist_balance` returning all zeros before
   trusting any of its output.
+  **Done 2026-12-08 — fixed key; wiring deferred to the D2 proposal.**
+  Root cause of the all-zeros output confirmed by reproduction and code
+  path: the policy key regressed from `faction_id` (correct at
+  introduction, 0684ca9, 2026-06-22) to `faction` in the HTTP-agent
+  refactor (a34c048, 2026-07-19), so loyalists rejected every customer —
+  zero offers, zero sales, structurally. One-line fix plus unit tests in
+  `t/bot_sell_policy.t` (match/mismatch/missing-key/default, written
+  first and verified failing). `bin/check_loyalist_balance` now produces
+  real per-faction numbers. Historical note recorded: the 2026-07-27
+  commit that unwired loyalists ("accept any faction, not just
+  syndicate") measured engagement with the bug present, so its evidence
+  is contaminated; re-measuring the archetype with the fixed policy
+  belongs to the D1+D2+D3 gameplay proposal (user decision 2026-12-08:
+  fix now, no bots.yml profile yet).
 
 - [x] **P1.5 — `Activity/Prospecting.pm:119` upcycling instability quirk.**
   **[verified]** Subtracts the full upcycling *skill level* from initial

@@ -34,4 +34,32 @@ subtest 'should_stand_pat default profile (no stand_pat_resolve)' => sub {
     ok !MagicMountain::Bot::SellPolicy::should_stand_pat('low',    $policy), 'low resolve default false';
 };
 
+subtest 'accept_customer with faction_loyalist matches on faction_id' => sub {
+    # Customer hashes come from Customer::TO_JSON — they carry faction_id,
+    # never a bare 'faction' key (P1.4: the policy compared $cust->{faction},
+    # which never exists, so loyalists rejected every customer).
+    my $policy = {
+        name   => 'faction_loyalist',
+        params => { faction => 'syndicate' },
+    };
+
+    my $match = { faction_id => 'syndicate', faction_name => 'Syndicate' };
+    ok MagicMountain::Bot::SellPolicy::accept_customer($match, $policy),
+        'same-faction customer accepted';
+
+    my $mismatch = { faction_id => 'faculty', faction_name => 'Faculty' };
+    ok !MagicMountain::Bot::SellPolicy::accept_customer($mismatch, $policy),
+        'other-faction customer rejected';
+
+    my $no_faction = { faction_name => 'Nobody' };
+    ok !MagicMountain::Bot::SellPolicy::accept_customer($no_faction, $policy),
+        'customer without faction_id rejected';
+};
+
+subtest 'accept_customer default policy accepts everyone' => sub {
+    my $policy = { name => 'default', params => {} };
+    ok MagicMountain::Bot::SellPolicy::accept_customer(
+        { faction_id => 'syndicate' }, $policy), 'default accepts any customer';
+};
+
 done_testing;
