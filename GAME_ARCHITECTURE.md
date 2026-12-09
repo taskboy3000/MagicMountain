@@ -360,6 +360,14 @@ every model subclass:
 `validate()` and `validate_save()` are the one place models may hold a condition —
 data integrity only (score never decreases, scrap non-negative, AP within max).
 
+The public persistence API is `create`/`save`/`get`/`find`/`delete`/
+`delete_many`/`load`/`save_table`/`sync_row`/`defer_saves`/`flush`. The
+`->table` hash is model-internal: code outside `MagicMountain/Model*` MUST NOT
+delete or assign rows directly, or call the private `_saveTable`. Read-only
+iteration (`keys %{ $model->table }` as a batch-loop key source) is allowed.
+`t/architecture.t` enforces this mechanically; `Activity.pm`'s documented
+`_saveTable` delegation to its store is the sole exception.
+
 ### Immutable Record Models
 
 Five models are append-only or write-once archives. They MUST NOT be mutated

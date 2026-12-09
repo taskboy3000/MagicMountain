@@ -287,6 +287,22 @@ sub delete ($self, $id = undef) {
     return;
 }
 
+# Batch delete: remove several rows with a single table write.
+# Unknown ids are ignored. Returns the number of rows actually removed
+# (0 when nothing was removed, with no write).
+sub delete_many ($self, @ids) {
+    $self->load;
+    my $removed = 0;
+    for my $id (@ids) {
+        next unless defined $id && $self->table->{$id};
+        delete $self->table->{$id};
+        $removed++;
+    }
+    return 0 unless $removed;
+    $self->_saveTable;
+    return $removed;
+}
+
 sub save_table ($self) {
     return $self->_saveTable;
 }

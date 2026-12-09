@@ -120,6 +120,7 @@ from this rule.
 | Read many | `my @rows = @{ $model->find(sub { $_[0]->{col} eq $val }) }` |
 | Update | `$r->setCol('col', $newval); $r->save;` |
 | Delete | `$model->delete($uuid)` |
+| Batch delete | `$model->delete_many(@$uuids)` — one write; unknown ids ignored; returns count removed |
 
 ### Critical: `create()` Does Not Generate an ID
 
@@ -172,6 +173,9 @@ $model->save_table;          # one write for all changes
 
   - `$model->table->{$id}` — bypasses column validation. Use `get` + `setCol`.
   - `$model->_saveTable` — private. Use `$model->save_table`.
+  - Mutating `->table` outside model classes (delete/assign rows, calling
+    `_saveTable`) is mechanically enforced by `t/architecture.t`. Read-only
+    iteration (`keys %{ $model->table }` for batch loops) is allowed.
 
 ---
 

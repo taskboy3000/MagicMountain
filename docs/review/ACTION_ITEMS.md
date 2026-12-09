@@ -224,11 +224,27 @@ each decision got reimplemented wherever it was first needed. Concretely:
   hand the template a finished view model (this exact leak was independently
   found by the October `.arch-review` and never remediated).
 
-- [ ] **P2.6 — Table-access ban violations.** **[verified]** Direct
+- [x] **P2.6 — Table-access ban violations.** **[verified]** Direct
   `delete $self->table` + `_saveTable` with an inline apology comment at
   `Pressure.pm:52`; same pattern at `DailyMaintenance.pm:40`,
   `SeasonFinalizer.pm:32`. Add proper model methods or a documented, tested
   exception — and extend `t/architecture.t` to enforce mechanically.
+  **Done 2026-12-08 — public `delete_many` + mechanical gate.**
+  Scope correction: the review's line numbers for `DailyMaintenance.pm:40`
+  and `SeasonFinalizer.pm:32` are stale — both sites are read-only
+  `keys %{ $model->table }` iteration, which is the AGENTS.md-sanctioned
+  batch pattern, not a violation. The only real violation was Pressure.pm's
+  purge. Added `Model::delete_many(@ids)` (one write, unknown ids ignored,
+  returns count removed; tested in `t/model_delete.t` including disk
+  persistence), rewired Pressure.pm's purge to it, and extended
+  `t/architecture.t` with three per-file checks over all 86 lib files: no
+  direct row deletion, no direct row assignment, no `_saveTable` calls
+  outside `MagicMountain/Model*` (sole exception: Activity.pm's documented
+  store delegation). Gate verified red on the pre-fix Pressure.pm, green
+  after. New `t/model_pressure.t` covers the purge side-effect (stale,
+  fully-consumed, partially-consumed, cross-faction isolation) — previously
+  untested. Docs: AGENTS.md Model Usage table + Banned section,
+  GAME_ARCHITECTURE.md §4 Base Model Constraints.
 
 ## P3 — Gameplay rework **[design — plan first]**
 
