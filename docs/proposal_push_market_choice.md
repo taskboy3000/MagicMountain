@@ -1,6 +1,11 @@
 # Proposal: Push Tension, Reachable Negotiation, Choice Events (D1+D2+D3)
 
-**Status: PROPOSAL — awaiting approval. No code written.**
+**Status: APPROVED 2026-12-09 — all five open questions answered.**
+Decisions: D1 approved with **both levers** (base risk + diminishing gains,
+sim-picked values); D2-b **sim-decided** between multiplier raise and side
+benefit; D2-c **band-then-number** (selling L2 → band, L3+ → exact); D3
+**roster kept** (all four events). Implementation proceeds per the
+sequencing section: D3 → D2 → D1.
 
 Scope decision (2026-12-09): the three gameplay directions are bundled as one
 proposal. D4 (AP-per-push economy) is explicitly excluded — most invasive,
@@ -282,18 +287,15 @@ commit. Players never see an unvalidated balance change.
 
 ---
 
-## Open questions (need user answers before implementation)
+## Open questions — RESOLVED 2026-12-09
 
-1. **D1 approval:** do you approve touching the push/collapse curve at all
-   (constraint #3)? If not, D1 drops from the bundle and D2+D3 proceed.
-2. **D1 lever preference:** base-risk (a), diminishing-gains (b), or both?
-   The recommendation is both, sim-picked.
-3. **D2-b direction:** raise the non-match multiplier, or add a non-match
-   side benefit (or both, sim-decided)?
-4. **D2-c disclosure shape:** band-then-number (skill L2 → band, L3+ →
-   exact) or number-only at L3+?
-5. **D3 event roster:** the four sketched above — any to swap or cut?
+1. **D1 approval:** APPROVED — both levers, config-gated, sim-picked.
+2. **D1 lever preference:** both (a + b).
+3. **D2-b direction:** sim-decided between raising the non-match multiplier
+   and a non-match side benefit.
+4. **D2-c disclosure shape:** band-then-number (L2 → band label, L3+ →
+   exact number).
+5. **D3 event roster:** kept as sketched (all four events).
 
-Once answered, implementation proceeds step-by-step per the sequencing
-section, with `make ci-check` before every commit and nothing pushed until
-you push.
+Implementation proceeds step-by-step per the sequencing section, with
+`make ci-check` before every commit and nothing pushed until the user pushes.
