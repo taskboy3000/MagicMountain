@@ -195,6 +195,16 @@ root-caused (04b bug #1 caveat) — do not use it as the balance gate; use
 
 ## D3 — Ship choice events
 
+> **DECISION 2026-12-09 (implementation-time):** D3 proceeds by **realigning
+> the event system with `docs/Events_v2.md` §2**: the artifact is drawn
+> first and events fire *alongside* it (mutating the drawn artifact in
+> place), replacing the current "event replaces the artifact draw" wiring —
+> which contradicted the spec and left three shipped events
+> (`seismic_echo`, `unstable_pocket`, `secondary_signal`) with silently
+> discarded artifact effects. The fork-in-the-vein event below is the
+> spec's original `seismic_echo` design. User approved this realignment
+> over the content-only fallback.
+
 **Problem.** Zero choice content despite built machinery. Cheapest
 high-value gameplay item: decision surface at near-zero code risk.
 

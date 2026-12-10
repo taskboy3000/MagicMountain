@@ -238,16 +238,17 @@ if ($shed_frag->res->code == 200) {
 # ══════════════════════════════════════════════════════════════════
 print STDERR "=== SCENE: Prospecting ===\n";
 
-# Begin prospecting — may fire events. Resolve events and continue
-# until we have an artifact to push. After every continue() we check
-# the prospecting fragment (not the JSON response, which is just
-# {ok:1}) to see if another event fired.
+# Begin prospecting — events fire ALONGSIDE the artifact draw (they never
+# replace it), so an artifact always exists after begin. A choice event
+# pauses the expedition for resolve_event; a passive event overlays on
+# the scan view without interrupting.
 my $collapsed;
 
 $tx = req_ok(POST => '/prospecting/begin', undef, 'POST /prospecting/begin');
 extract_csrf($tx);
 my $json = eval { decode_json($tx->res->body) };
 assert($json && $json->{ok}, 'begin response ok');
+assert($json->{artifact} && $json->{artifact}{id}, 'begin always draws an artifact');
 
 # Handle the first begin response (JSON carries event details)
 if ($json->{result} && $json->{result} eq 'event') {
@@ -258,49 +259,42 @@ if ($json->{result} && $json->{result} eq 'event') {
         { choice_id => $choice->{id} }, 'POST /prospecting/resolve_event');
     extract_csrf($tx);
     $json = eval { decode_json($tx->res->body) };
-    assert($json && $json->{ok} && $json->{result} eq 'event_choice', 'choice resolved to event_choice');
-    $tx = req_ok(POST => '/result/continue', undef, 'POST /result/continue after choice event');
-    extract_csrf($tx);
+    assert($json && $json->{ok} && $json->{result} eq 'event_resolved', 'choice resolved to event_resolved');
+    assert($json->{artifact} && $json->{artifact}{id}, 'resolve response carries the artifact');
+    # The expedition continues — no /result/continue needed.
 } elsif ($json->{event}) {
-    print STDERR "  Passive event [$json->{event}{id}]\n";
+    print STDERR "  Passive event [$json->{event}{id}] overlaid on the draw\n";
     assert($json->{event}{id} =~ /^[a-z][a-z0-9_]*$/, 'event id valid');
-    $tx = req_ok(POST => '/result/continue', undef, 'POST /result/continue after passive event');
-    extract_csrf($tx);
 } else {
     print STDERR "  No event fired (normal)\n";
 }
 
-# After every continue, check the fragment for events.
-# Loop until we have an artifact (push/stop buttons visible)
-# or exhaust the guard (all events, no artifact possible).
+# Check the fragment: push/stop buttons mean the artifact is ready.
+# (Defensive loop — events only fire on begin now, so one pass suffices.)
 my $EVENT_GUARD = 6;
 my $got_artifact;
 for (1 .. $EVENT_GUARD) {
     my $frag = do_req(GET => '/prospecting?_format=fragment');
     my $code = $frag->res->code // 0;
 
-    # 204 = no pending activity (passive event consumed it)
+    # 204 = no pending activity — not expected after a successful begin
     if ($code == 204) {
-        print STDERR "  Passive event after continue\n";
-        my $cont = do_req(POST => '/result/continue');
-        last unless $cont->res->code == 200;
-        extract_csrf($cont);
-        next;
+        print STDERR "  No pending prospecting activity (unexpected)\n";
+        last;
     }
 
     my $frag_dom = Mojo::DOM->new($frag->res->body);
     my $event_btn = $frag_dom->at('button[data-action-url="/prospecting/resolve_event"]');
     if ($event_btn) {
-        print STDERR "  Choice event after continue\n";
+        print STDERR "  Pending choice event in fragment\n";
         my $body = body_from_button($event_btn);
-        do_req(POST => '/prospecting/resolve_event', $body);
-        my $cont = do_req(POST => '/result/continue');
-        last unless $cont->res->code == 200;
-        extract_csrf($cont);
+        my $res_resp = do_req(POST => '/prospecting/resolve_event', $body);
+        last unless ($res_resp->res->code // 0) == 200;
+        extract_csrf($res_resp);
         next;
     }
 
-    # No event — should see push/stop buttons (artifact ready)
+    # No pending event — should see push/stop buttons (artifact ready)
     $got_artifact = 1;
     last;
 }

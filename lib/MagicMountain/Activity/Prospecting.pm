@@ -176,6 +176,18 @@ sub _update_stage ($self, $artifact) {
     }
 }
 
+# After a random event mutates the artifact in place (value/instability/
+# behaviors), re-derive the stage and — when it changed — refresh the
+# signal text so the scan view stays consistent with the state.
+sub _recalc_after_event ($self, $artifact) {
+    return unless $artifact && $artifact->{max_instability} && $artifact->{state_thresholds};
+    my $old_stage = $artifact->{stage};
+    $self->_update_stage($artifact);
+    if ($artifact->{stage} ne ($old_stage // '')) {
+        $artifact->{signal} = $self->_pick_signal($artifact, $artifact->{stage});
+    }
+}
+
 # ── Player snapshot helper ───────────────────────────────────────────
 
 sub _player_snapshot ($self, $char) {
@@ -216,99 +228,11 @@ sub begin ($self, $char, %params) {
     my $ap_cost = $self->begin_ap_cost;
     die "AP exhausted" unless ($char->getCol('action_points') // 0) >= $ap_cost;
 
-    # Check for random event FIRST — if one fires, it replaces the artifact draw
-    if ($self->app->can('random_events')) {
-        my $event = $self->app->random_events->draw(
-            pool        => 'prospecting',
-            trigger     => 'begin',
-            resolve_url => $params{resolve_url},
-            context     => {
-                char   => $char,
-                season => $season,
-            },
-        );
-        if ($event) {
-            my $name = $char->getCol('name') // 'unknown';
-            $char->setCol('action_points', $char->getCol('action_points') - $ap_cost);
-            $self->save;
-
-            if ($event->{choices}) {
-                # Choice event: store pending_event, player resolves later
-                $self->setCol('pending_event', {
-                    pool     => 'prospecting',
-                    event_id => $event->{id},
-                    text     => $event->{text},
-                    day      => $season ? $season->getCol('day') : undef,
-                    choices  => $event->{choices},
-                });
-                $self->phase('processing');
-                $self->save;
-                $char->setCol('pending_activity_id', $self->getCol('id'));
-                $char->save;
-                $self->app->log->info(
-                    sprintf("Choice event [%s] %s — %s", $event->{id}, $name, $event->{text})
-                );
-                $self->_log_event($char, {
-                    type        => 'random_event',
-                    event_id    => $event->{id},
-                    has_choices => 1,
-                    narrative   => sprintf("%s encountered choice event %s: %s", $name, $event->{id}, $event->{text}),
-                });
-                return {
-                    view => {
-                        ok     => 1,
-                        result => 'event',
-                        event  => {
-                            id      => $event->{id},
-                            text    => $event->{text},
-                            choices => $event->{choices},
-                        },
-                        player => $self->_player_snapshot($char),
-                    },
-                };
-            }
-
-            # Passive event: effects already applied in draw(); build description
-            $char->save;
-            my $detail;
-            if ($event->{result}) {
-                $detail = $event->{result};
-            } elsif (my $resolved = $event->{_resolved_effects}) {
-                $detail = $self->app->random_events->describe_effects($resolved, 'prospecting');
-            }
-            chomp $detail if $detail;
-            $self->app->log->info(
-                sprintf("Random event [%s] %s — %s", $event->{id}, $name, $event->{text})
-            );
-            $self->_log_event($char, {
-                type        => 'random_event',
-                event_id    => $event->{id},
-                narrative   => sprintf("%s encountered %s: %s", $name, $event->{id}, $event->{text}),
-            });
-            $self->delete;
-            $char->setCol('pending_activity_id', undef);
-            $char->setCol('result', {
-                outcome      => 'event_passive',
-                icon         => 'NOTICE',
-                outcome_text => 'Event',
-                message      => $event->{text},
-                detail       => $detail,
-                activity_type => 'prospecting',
-            });
-            $char->setCol('current_view', 'result');
-            $char->save;
-            return {
-                view => {
-                    ok      => 1,
-                    result  => 'event_passive',
-                    event   => { id => $event->{id}, text => $event->{text} },
-                    player  => $self->_player_snapshot($char),
-                },
-            };
-        }
-    }
-
-    # No event — normal artifact draw
+    # Events fire ALONGSIDE the action, never in place of it
+    # (docs/Events_v2.md §2): the artifact is drawn first, then a random
+    # event may fire and mutate the drawn artifact in place. The old
+    # wiring drew the event first and let it replace the draw, which
+    # silently discarded every artifact-targeted effect.
     my $spec     = $self->_draw_artifact($char);
     my $artifact = { %$spec };
     $self->_apply_defaults($artifact, $char);
@@ -320,6 +244,89 @@ sub begin ($self, $char, %params) {
 
     $artifact->{signal} = $self->_pick_signal($artifact, $artifact->{stage});
 
+    my $event;
+    if ($self->app->can('random_events')) {
+        $event = $self->app->random_events->draw(
+            pool        => 'prospecting',
+            trigger     => 'begin',
+            resolve_url => $params{resolve_url},
+            context     => {
+                char     => $char,
+                artifact => $artifact,
+                season   => $season,
+            },
+        );
+    }
+
+    my $name = $char->getCol('name') // 'unknown';
+
+    if ($event && $event->{choices}) {
+        # Choice event: the artifact is already drawn; it persists
+        # alongside the pending event until resolve_event() applies the
+        # chosen branch. Push/stop stay unavailable while it is pending.
+        $char->setCol('action_points', $char->getCol('action_points') - $ap_cost);
+        $self->artifact($artifact);
+        $self->setCol('pending_event', {
+            pool     => 'prospecting',
+            event_id => $event->{id},
+            text     => $event->{text},
+            day      => $season ? $season->getCol('day') : undef,
+            choices  => $event->{choices},
+        });
+        $self->phase('processing');
+        $self->save;
+        $char->setCol('pending_activity_id', $self->getCol('id'));
+        $char->save;
+        $self->app->log->info(
+            sprintf("Choice event [%s] %s — %s", $event->{id}, $name, $event->{text})
+        );
+        $self->_log_event($char, {
+            type        => 'random_event',
+            event_id    => $event->{id},
+            has_choices => 1,
+            narrative   => sprintf("%s encountered choice event %s: %s", $name, $event->{id}, $event->{text}),
+        });
+        return {
+            view => {
+                ok     => 1,
+                result => 'event',
+                event  => {
+                    id      => $event->{id},
+                    text    => $event->{text},
+                    choices => $event->{choices},
+                },
+                artifact => $self->_artifact_view($artifact),
+                player   => $self->_player_snapshot($char),
+            },
+        };
+    }
+
+    # Passive event: draw() already applied its effects in place against
+    # the drawn artifact and character. Re-derive stage/signal from the
+    # mutated state and keep the event text for the scan-view overlay.
+    if ($event) {
+        my $detail;
+        if ($event->{result}) {
+            $detail = $event->{result};
+        } elsif (my $resolved = $event->{_resolved_effects}) {
+            $detail = $self->app->random_events->describe_effects($resolved, 'prospecting');
+        }
+        chomp $detail if $detail;
+        $artifact->{_event_text} = defined $detail && length $detail
+            ? "$event->{text} — $detail"
+            : $event->{text};
+        $self->_recalc_after_event($artifact);
+        $self->app->log->info(
+            sprintf("Random event [%s] %s — %s", $event->{id}, $name, $event->{text})
+        );
+        $self->_log_event($char, {
+            type        => 'random_event',
+            event_id    => $event->{id},
+            narrative   => sprintf("%s encountered %s: %s", $name, $event->{id}, $event->{text}),
+        });
+    }
+
+    # Normal artifact flow continues — with or without an event overlay
     $self->artifact($artifact);
     $self->phase('processing');
     $char->setCol('action_points', $char->getCol('action_points') - $ap_cost);
@@ -333,7 +340,7 @@ sub begin ($self, $char, %params) {
         value       => $artifact->{value},
         instability => $artifact->{instability},
         narrative   => sprintf("%s draws a %s (value %d, instability %d).",
-            $char->getCol('name') // 'unknown',
+            $name,
             $artifact->{id}, $artifact->{value}, $artifact->{instability}),
     });
 
@@ -348,6 +355,7 @@ sub begin ($self, $char, %params) {
                 signal => $artifact->{signal},
                 intro  => $artifact->{intro},
             },
+            ($event ? (event => { id => $event->{id}, text => $event->{text} }) : ()),
             player => $self->_player_snapshot($char),
         },
     };
@@ -370,9 +378,13 @@ sub resolve_event ($self, $char, %params) {
     my ($choice) = grep { $_->{id} eq $choice_id } @{ $pending->{choices} }
         or die "unknown choice '$choice_id'";
 
+    # The artifact was drawn when the event fired (events fire alongside
+    # the action, not in place of it); effects mutate it in place.
+    my $artifact = $self->artifact // {};
+
     my $ctx = {
         char    => $char,
-        artifact => $self->artifact // {},
+        artifact => $artifact,
         season  => $season,
     };
 
@@ -391,6 +403,18 @@ sub resolve_event ($self, $char, %params) {
     }
     chomp $description if $description;
 
+    # Keep the event text for the scan-view overlay; re-derive stage and
+    # signal from the mutated artifact.
+    my $artifact_view;
+    if (keys %$artifact) {
+        $artifact->{_event_text} = defined $description && length $description
+            ? "$pending->{text} — $description"
+            : $pending->{text};
+        $self->_recalc_after_event($artifact);
+        $self->artifact($artifact);
+        $artifact_view = $self->_artifact_view($artifact);
+    }
+
     $self->setCol('pending_event', undef);
     $self->save;
     $char->save;
@@ -403,29 +427,17 @@ sub resolve_event ($self, $char, %params) {
             $char->getCol('name') // 'unknown', $choice_id, $pending->{event_id}),
     });
 
-    # Event replaces the prospecting action — end the activity
-    $self->delete;
-    $char->setCol('pending_activity_id', undef);
-    $char->setCol('result', {
-        outcome      => 'event_choice',
-        icon         => 'EVENT',
-        outcome_text => 'Event Complete',
-        message      => sprintf("You chose '%s'.", $choice_id),
-        detail       => $description,
-        activity_type => 'prospecting',
-    });
-    $char->setCol('current_view', 'result');
-    $char->save;
-
+    # The expedition continues — the activity survives resolution.
     return {
         view => {
-            ok      => 1,
-            result  => 'event_choice',
-            event   => {
+            ok       => 1,
+            result   => 'event_resolved',
+            event    => {
                 id        => $pending->{event_id},
                 choice_id => $choice_id,
             },
-            player  => $self->_player_snapshot($char),
+            ($artifact_view ? (artifact => $artifact_view) : ()),
+            player   => $self->_player_snapshot($char),
         },
     };
 }
