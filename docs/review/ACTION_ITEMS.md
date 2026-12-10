@@ -390,6 +390,23 @@ policy choice (~240 pts between profiles vs ~84 typical top-2 gap).
   **Proposal drafted 2026-12-09** in `docs/proposal_push_market_choice.md`
   (D3 section: 3–4 events with YAML schema; code work ≈ zero).
   **APPROVED 2026-12-09:** roster kept (all four events).
+  **IN PROGRESS 2026-12-09** — implementation-time realignment (user-
+  approved, recorded in the proposal's D3 DECISION blockquote): events must
+  fire *alongside* the action per `docs/Events_v2.md` §2, not replace it, so
+  the "code work ≈ zero" estimate no longer holds. Done: prospecting
+  realigned + walkthrough updated (commit `e66da11`); passive-event effects
+  on the drawn artifact now actually apply; `resolve_event` keeps the
+  activity alive. Remaining: market-pool realignment (customer-before-event
+  draw, `resolve_event` handler + `/market/resolve_event` route + controller
+  pending-event branch + negotiation overlay/reveal rendering), the
+  `budget_reveal` effect for the appraiser's-tip event, bot updates
+  (`_prospect_phase` choice branch must not call `continue` after resolve;
+  `_market_phase` needs market choice resolution via `choice[0]`), D3
+  content YAML (note: choices require `label`, not `text`; the global-pool
+  "mountain's mood" event needs a placement decision — the global pool never
+  fires and its ctx has no `char`, so choice events there are
+  unresolvable as-is), plus tests and sim baseline (`bin/run_sims --seeds
+  1-5`) before/after.
 - [ ] **P3.4 — (Optional, bigger) AP-per-push economy (D4).** Most invasive;
   only with a full design proposal.
 
