@@ -4,6 +4,9 @@
 **Goal:** make gameplay adjustments (D1 push-loop tension, D2 negotiation
 reachability, future balance work) safe: a fast test bed, contract coverage
 on the interfaces gameplay changes touch, and a suite that survives refactors.
+**Resume here:** `docs/plan_test_bed_layer2_context.md` — verified ground
+truth (git state, code seams, baseline facts) and the step-by-step resume
+checklist for Layer 2.
 
 Evidence base: `docs/review/ACTION_ITEMS.md` (P4.x, P5.x) and
 `docs/review/02b-test-suite-synthesis.md`. Facts below re-verified 2026-12-26:
