@@ -22,7 +22,6 @@ for my $file (@activity_files) {
 
 # ── Boundary: Controller row access ────────────────────────────────
 # Controllers must not access ->row directly; they should use getCol/setCol.
-# Exception: Controller/Game.pm reads $char_model->row for pending_activity_id.
 
 my @controller_files = grep { -f } glob("$FindBin::Bin/../lib/MagicMountain/Controller/*.pm");
 for my $file (@controller_files) {
@@ -31,7 +30,6 @@ for my $file (@controller_files) {
     close $fh;
 
     (my $label = $file) =~ s|.*/lib/||;
-    next if $label eq 'MagicMountain/Controller/Game.pm';  # known exception
     ok($content !~ /->row\b/,
         "$label does not access ->row directly");
 }
