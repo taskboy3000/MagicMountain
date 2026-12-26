@@ -1,6 +1,7 @@
 # Plan — Test-Bed Confidence for Gameplay Changes
 
-**Status:** approved direction 2026-12-26; Layer 1 done, Layers 2–3 pending.
+**Status:** approved direction 2026-12-26; Layer 1 + Layer 2 item 2.1 done
+(`c7b2a86`); Layer 2 (2.2–2.4) and Layer 3 pending.
 **Goal:** make gameplay adjustments (D1 push-loop tension, D2 negotiation
 reachability, future balance work) safe: a fast test bed, contract coverage
 on the interfaces gameplay changes touch, and a suite that survives refactors.
@@ -64,7 +65,8 @@ Contracts test public seams only (pairs with P4.3 below).
   affordable), and the separate nav tab contract (no `_self`; tab
   `action_url`). A JSON round-trip mutation subtest proves the validator
   rejects removals (done-when proven; also verified end-to-end by mutating
-  a producer). Two findings: (1) ARCHITECTURE.md §6's flat field set
+  a producer). Two findings, filed as follow-ups F1/F2 below per user
+  decision (tests-only commit): (1) ARCHITECTURE.md §6's flat field set
   (`url`/`method`/`data`) is doc drift — the test pins the real shape and
   negatively asserts no flat keys; (2) `Service::PvP` emits `attrs.confirm`
   but `game.js` reads `btn.dataset.confirm` (`data-confirm`), so the pvp
