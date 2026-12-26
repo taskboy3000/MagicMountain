@@ -725,7 +725,7 @@ C<['override-me']>. B<Must be changed before production.>
 
 =item C<session_timeout_minutes>
 
-Minutes of inactivity before a session expires. Default: C<60>.
+Minutes of inactivity before a session expires. Default: C<30>.
 
 =back
 
@@ -748,13 +748,13 @@ Label prefix for auto-created seasons. Default: C<Season> (produces
 
 =item C<default_daily_turns>
 
-Number of action points restored each day. Default: C<10>. This is stored
-per-season at creation time; changing it mid-season has no effect on
-existing seasons.
+Legacy per-character turn cap (the vestigial C<turns_remaining> column, set
+at season creation); AP is the primary resource. Default: C<10>. Changing it
+mid-season has no effect on existing seasons.
 
 =item C<default_action_points>
 
-Maximum action points a character can hold. Default: C<15>.
+Maximum action points a character can hold. Default: C<20>.
 
 =back
 

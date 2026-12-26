@@ -1,0 +1,120 @@
+# Plan — Test-Bed Confidence for Gameplay Changes
+
+**Status:** approved direction 2026-12-26; Layer 1 done, Layers 2–3 pending.
+**Goal:** make gameplay adjustments (D1 push-loop tension, D2 negotiation
+reachability, future balance work) safe: a fast test bed, contract coverage
+on the interfaces gameplay changes touch, and a suite that survives refactors.
+
+Evidence base: `docs/review/ACTION_ITEMS.md` (P4.x, P5.x) and
+`docs/review/02b-test-suite-synthesis.md`. Facts below re-verified 2026-12-26:
+82 test files / 1,197 tests / ~95 s serial; coverage 94.7% stmt / 67.2% branch /
+55.1% condition (stale Dec-9 cover_db); budget baseline 115 s (re-recorded
+2026-12-26, host AirshipTau.local).
+
+## Layer 1 — DONE (2026-12-26)
+
+- [x] **P5.1 — CI enforces what the docs claim.** `.github/workflows/test.yml`
+  now runs the suite (+ budget gate), walkthrough, `make perlcritic`, and
+  `make verify`. Suite runs once; budget marker touched before prove.
+- [x] **P4.5 — Budget gate made real + host-aware.**
+  `bin/check_test_budget`: absolute ceiling (`MM_TEST_BUDGET_CEILING_SECONDS`,
+  default 300, host-independent — only trips on catastrophic growth) plus the
+  baseline-relative gate (x1.3), which is **skipped on CI**
+  (`GITHUB_ACTIONS=true`) because the committed baseline was recorded on a
+  developer machine. Baseline re-recorded with hostname
+  (`t/.test_budget.yml`). All three modes tested (local pass / CI skip /
+  ceiling fail).
+- [x] **P5.3 — Doc drift fixed.** POD: session_timeout 60→30,
+  default_action_points 15→20, default_daily_turns description corrected.
+  TUNING.md: skill costs 10/25/50 → 100/250/500/1000 (skills.yml is
+  authoritative); `maintenance_window_minutes` marked reserved-not-runtime;
+  all line-number pointers replaced with method names; prospecting skill
+  levels corrected (off-by-one vs `_apply_defaults`); standing weight
+  coefficient 0.5 → 0.25 (cap 10); standing-delta ladder now matches
+  `settle_sale` (match +2 / over-soft +1, counter +1, settle +0, evolved +1,
+  2nd+ +1, 4th+ +1); §7 points at `Model::ShedItem::apply_daily_decay`
+  (ShedManager.pm never existed); milestone thresholds corrected (10/25/63,
+  loop caps at 100); collapse note now includes the `collapse_chance_mult`
+  season modifier.
+
+## Layer 2 — Contract tests (the core ask)
+
+Gameplay adjustments flow through a known set of seams. Each gets a contract
+test that fails when the *interface* changes, independent of implementation.
+Contracts test public seams only (pairs with P4.3 below).
+
+- [ ] **2.1 — `_self.actions` contract test.** Every view-state endpoint
+  (prospecting, market, shed, skills, idle, account, pawn, pvp, home, nav)
+  returns `_self.actions` with the documented field set (`url`, `method`,
+  `label` required; `id`, `class`, `confirm`, `redirect`, `disabled`, `data`
+  optional and correctly typed). Table-driven, one new file
+  (`t/contract_actions.t`). This is the most load-bearing client contract —
+  JS and bots both consume it. Partial coverage exists today only for
+  prospecting/market in `t/controller_web.t`.
+  *Done when:* every view-state endpoint is asserted; removing a required
+  field fails the test.
+- [ ] **2.2 — Response-shape golden tests.** Assert the top-level key set of
+  `/game` and the fragment endpoints is stable (`ok`, `player`,
+  `prospecting`, `market_visit`, `shed`, `season`, ...). Snapshot-style
+  assertions; catch accidental field drops during refactors.
+  *Done when:* dropping or renaming a documented top-level key fails CI.
+- [ ] **2.3 — Gameplay invariant suite.** Consolidate the gameplay-relevant
+  laws into one `t/gameplay_invariants.t` (<2 s): score never decreases;
+  collapse = zero salvage; AP deducted at begin is non-refundable; PvP
+  pressure clamps are one-way downward; saturation floor respected; one
+  evolution per artifact. Some exist scattered (`model_character_invariants.t`,
+  `ap_ownership.t`); consolidate, don't duplicate. When rebalancing, these
+  distinguish "broke a law" from "moved a number".
+  *Done when:* one file asserts every law in ARCHITECTURE.md §7; each
+  assertion has a comment linking to the law.
+- [ ] **2.4 — Sim-vs-prod parity check.** Run `Command::simulate` for N days
+  in a tempdir; assert the transcript event stream matches a seeded
+  expectation (or at minimum: no errors, all choice events resolve, AP
+  economy matches config). Permanently catches the "sims measured a
+  different economy than production" bug class (fixed in P2.1: sims used AP
+  15 vs production 20 — the same divergence could reappear silently).
+  *Done when:* a parity test fails if simulate's AP economy or event
+  resolution diverges from the HTTP path.
+
+## Layer 3 — Suite speed & hygiene (enables confidence)
+
+- [ ] **3.1 — P4.1 `TestWorld` shared fixture builder.** One builder
+  (app + account + character + season) replacing the tempdir/login
+  boilerplate in 15+ web tests. 71/76 files boot a full app in a tempdir;
+  per-file fixed cost dominates runtime. Speed win + maintenance win.
+  *Done when:* no web test hand-rolls app/account/character/season setup.
+- [ ] **3.2 — P4.2 merge redundancy clusters.** Season lifecycle 7 files →
+  2–3; market visit 5 → 2–3; sessions/auth 5 + boilerplate → 2–3;
+  shed/decay 4 → 2; bot maintenance/rollover 5 → 2. Fewer files, same
+  coverage, faster suite.
+  *Done when:* each cluster is within its target count with no coverage loss.
+- [ ] **3.3 — P4.3 ban internals access in tests.** ~90 call sites reach
+  private `_` methods; ~25 touch `->table` (AGENTS.md forbids both). Migrate
+  to public API or delete with the code they probe; enforce in
+  `t/architecture.t`. This is what makes the Layer-2 contract tests survive
+  refactors.
+  *Done when:* `t/architecture.t` rejects `_`-method and `->table` access
+  from `t/` (with a documented exception list that shrinks over time).
+- [ ] **3.4 — P4.4 behavior gates over statement coverage.** Mutation
+  sampling on core economy modules (PawnCalculator, `Service::Market`
+  pricing, Prospecting push math); CI-enforced rule that every historical
+  bug gets a regression test. Statement coverage stays as a floor, not the
+  proof.
+  *Done when:* a seeded mutation in an economy module is caught by the suite.
+
+## Sequencing
+
+1. **Layer 2 (2.1 → 2.3 → 2.2 → 2.4)** before starting D1/D2 implementation
+   — the contract net is the prerequisite the user asked for.
+2. **Layer 3 (3.1 → 3.3 → 3.2 → 3.4)** can run in parallel or after; suite
+   hygiene, not a blocker for gameplay work. 3.1 first because it makes
+   every subsequent test edit cheaper.
+3. When all items land, delete this file per the plan-file convention
+   (arch-reviewer: plans are deleted after implementation is committed).
+
+## Gameplay workflow this buys
+
+propose → sim-gate with `bin/run_sims` (before/after seeds) → contract +
+invariant tests green → `make ci-check`. Sims tell you whether balance moved
+as intended; contracts tell you whether you broke an interface; invariants
+tell you whether you broke a law.

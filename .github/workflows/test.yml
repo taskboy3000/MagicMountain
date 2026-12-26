@@ -19,7 +19,19 @@ jobs:
             libfile-slurp-perl \
             libtest-exception-perl
           cpanm --installdeps --notest .
-      - name: Run test suite
-        run: MOJO_MODE=test MOJO_REACTOR=Mojo::Reactor::Poll prove -l t
+      # Test budget: the baseline in t/.test_budget.yml was recorded on a
+      # developer machine; GitHub runners are slower. The gate is
+      # baseline-relative (x1.3) plus a generous absolute ceiling
+      # (MM_TEST_BUDGET_CEILING_SECONDS, default 300s) that only trips on
+      # catastrophic growth, never on host-speed differences.
+      - name: Run test suite (+ test budget gate)
+        run: |
+          touch t/.test_budget_start
+          MOJO_MODE=test MOJO_REACTOR=Mojo::Reactor::Poll prove -l t
+          perl -Ilib bin/check_test_budget
       - name: Run walkthrough
         run: perl bin/walkthrough
+      - name: Perlcritic
+        run: make perlcritic
+      - name: Structural verification
+        run: make verify
