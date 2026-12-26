@@ -3,13 +3,13 @@
 **Purpose:** cold-start handoff for the next session working on Layer 2 of
 `docs/plan_test_bed_confidence.md`. Read that plan first; this file is the
 verified ground truth and the resume checklist. Captured 2026-12-26;
-re-captured after 2.1 landed.
+re-captured after 2.3 landed.
 
-**Git state at capture:** HEAD `c7b2a86` ("Add _self.actions contract test
-(Layer 2 item 2.1)"). Working tree clean except untracked scratch
+**Git state at capture:** HEAD `7dae6a3` ("Add gameplay invariant suite
+(Layer 2 item 2.3)"). Working tree clean except untracked scratch
 (`.arch-review/`, `.pi/`, `arch-violations.md`, `failed.md`, `fixes.todo`,
 `howto-deligate.md`, `scan_instructions.txt`, `todo.md`) — none of it is
-Layer-2 work. Layer 1 and Layer 2 item 2.1 are committed and done.
+Layer-2 work. Layer 1 and Layer 2 items 2.1 and 2.3 are committed and done.
 
 **Status:** 2.1 done (`t/contract_actions.t`, 13 subtests, ~3 s) and 2.3
 done (`t/gameplay_invariants.t`, 23 subtests, ~2 s, committed as "Add
@@ -44,8 +44,9 @@ separate changes):
 
 ## Verified baseline facts (re-confirm if suspicious)
 
-- **Suite:** 83 files, 1,210 tests, ~110 s serial (`MOJO_MODE=test prove -l t`),
-  measured 2026-12-26 at HEAD `c7b2a86` (includes `t/contract_actions.t`).
+- **Suite:** 84 files, 1,233 tests, ~100 s serial (`MOJO_MODE=test prove -l t`),
+  measured 2026-12-26 at HEAD `7dae6a3` (includes `t/contract_actions.t`
+  and `t/gameplay_invariants.t`).
 - **Budget gate:** `bin/check_test_budget` — absolute ceiling
   `MM_TEST_BUDGET_CEILING_SECONDS` (default 300, host-independent) +
   baseline-relative x1.3 (local only; skipped when `GITHUB_ACTIONS=true`).
@@ -151,7 +152,7 @@ Batch sim tooling for balance (not parity): `bin/run_sims`, `bin/analyze`.
 2. Read `docs/plan_test_bed_confidence.md` (Layer 2 = items 2.1–2.4; 2.1
    and 2.3 marked landed; F1–F4 follow-ups listed under Layer 2).
 3. Re-run `MOJO_MODE=test prove -l t` to confirm the suite is green before
-   adding to it (baseline ~110 s + `t/gameplay_invariants.t` ~2 s).
+   adding to it (baseline: 84 files / 1,233 tests / ~100 s at `7dae6a3`).
 4. Start with **2.2** (response-shape golden tests: top-level key sets of
    `/game` and the fragment endpoints; done-when: dropping or renaming a
    documented top-level key fails CI). Mutation-prove per the constraint
