@@ -1,7 +1,7 @@
 # Plan — Test-Bed Confidence for Gameplay Changes
 
 **Status:** approved direction 2026-12-26; Layer 1, and Layer 2 (2.1
-`c7b2a86`, 2.3 `7dae6a3`, 2.2 + 2.4 this session) done; Layer 3 pending.
+`c7b2a86`, 2.3 `7dae6a3`, 2.2 + 2.4 `c23a8a2`) done; Layer 3 pending.
 **Goal:** make gameplay adjustments (D1 push-loop tension, D2 negotiation
 reachability, future balance work) safe: a fast test bed, contract coverage
 on the interfaces gameplay changes touch, and a suite that survives refactors.
@@ -234,7 +234,7 @@ separate change needing `/arch-review` (same pattern as F1).
 ## Sequencing
 
 1. **Layer 2 (2.1 → 2.3 → 2.2 → 2.4) — DONE 2026-12-26** (`c7b2a86`,
-   `7dae6a3`, 2.2 + 2.4 this session). The contract net is in place for
+   `7dae6a3`, 2.2 + 2.4 `c23a8a2`). The contract net is in place for
    D1/D2 gameplay work.
 2. **Layer 3 (3.1 → 3.3 → 3.2 → 3.4)** can run in parallel or after; suite
    hygiene, not a blocker for gameplay work. 3.1 first because it makes
