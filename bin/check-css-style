@@ -193,6 +193,7 @@ for my $cls (sort keys %css_classes) {
     next if $cls eq 'mm-inline-flex' || $cls eq 'mm-flex-between' || $cls eq 'mm-flex-start';
     next if $cls eq 'mm-info-main' || $cls eq 'mm-info-aside';
     next if $cls eq 'offer-btn' || $cls eq 'buy-skill-btn';
+    next if $cls eq 'mm-context-error';  # toggled by game.js on #context-bar
     next if $cls eq 'cell-6x' || $cls eq 'cell-9x';
     next if $cls =~ /^mm-mountain-/;
     next if $cls eq 'mm-badge-red';

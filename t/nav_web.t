@@ -155,6 +155,46 @@ sub setup_market {
     return $t;
 }
 
+# Trader with a banned-trait item in the shed and a market visit in flight.
+# Pawn eligibility must respect the one-activity-at-a-time guard even when
+# AP and banned stock are available (regression: pawn tab used to stay
+# active, its ledger offered PAWN buttons, every offer 400'd, and the
+# silent reload bounced the player back to the market tab).
+sub setup_market_with_banned {
+    my $dataDir = tempdir(CLEANUP => 1);
+    $ENV{MM_DATA_DIR} = $dataDir;
+
+    MagicMountain::Model::Season->new(file => "$dataDir/seasons.json")
+        ->create(id => 's1', label => 'Test', status => 'active', day => 1, length => 30,
+            faction_climate => { banned_traits => ['restricted'] })->save;
+
+    my $accts = MagicMountain::Model::Account->new(file => "$dataDir/accounts.json");
+    my $a = $accts->create(username => 'fence');
+    $a->save;
+
+    my $chars = MagicMountain::Model::Character->new(file => "$dataDir/characters.json");
+    $chars->create(
+        name => 'fence', account_id => $a->getCol('id'), season_id => 's1',
+        score => 0, scrap => 0, action_points => 15, action_points_max => 15,
+        onboarding => 15,
+    )->save;
+
+    my ($char) = @{ $chars->find(sub { $_[0]->{account_id} eq $a->getCol('id') }) };
+    my $shed = MagicMountain::Model::ShedItem->new(file => "$dataDir/shed.json");
+    $shed->create(
+        char_id => $char->getCol('id'), artifact_id => 'test_cog',
+        original_value => 10, decayed_value => 10,
+        condition => 'fresh', days_in_shed => 0,
+        instability => 0, stage => 'stable', push_count => 0,
+        has_evolved => 0, behaviors => ['restricted'],
+        estimated_value_min => 8, estimated_value_max => 12,
+    )->save;
+
+    my $t = TestEnv->create_app;
+    $t->post_ok('/sessions', json => { displayName => 'fence' })->status_is(200);
+    return $t;
+}
+
 sub _csrf { my $t = shift; $t->tx->res->json->{csrf_token} // '' }
 
 subtest 'idle state — all tabs active' => sub {
@@ -236,6 +276,32 @@ subtest 'market visit — prospect inactive' => sub {
     ok !$prospect->{active}, 'prospect inactive during market';
     is $prospect->{reason}, 'Complete your market visit first', 'correct reason';
     is $json->{secondary_view}, 'shed', 'secondary is shed during market';
+};
+
+subtest 'market visit with banned stock — pawn tab inactive' => sub {
+    my $t = setup_market_with_banned;
+    $t->post_ok('/market/begin' => { 'X-CSRF-Token' => _csrf($t) })->status_is(200);
+
+    $t->get_ok('/nav')->status_is(200);
+    my $json = $t->tx->res->json;
+    my ($pawn) = grep { $_->{id} eq 'pawn' } @{ $json->{primary_tabs} };
+    ok !$pawn->{active}, 'pawn inactive while a market visit is in flight';
+    is $pawn->{reason}, 'Finish your current market visit first', 'correct reason';
+
+    # Requesting the pawn view must not resolve to it while blocked.
+    $t->get_ok('/nav' => { 'X-Nav-View' => 'pawn' })->status_is(200);
+    is $t->tx->res->json->{current_view}, 'market',
+        'X-Nav-View pawn falls back to market while blocked';
+};
+
+subtest 'idle with banned stock — pawn tab active' => sub {
+    my $t = setup_market_with_banned;
+    # No market visit started: pawn must remain available (guard against
+    # over-disabling).
+    $t->get_ok('/nav')->status_is(200);
+    my $json = $t->tx->res->json;
+    my ($pawn) = grep { $_->{id} eq 'pawn' } @{ $json->{primary_tabs} };
+    ok $pawn->{active}, 'pawn active in idle with banned stock and AP';
 };
 
 subtest 'prospecting context text' => sub {

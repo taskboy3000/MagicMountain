@@ -60,7 +60,7 @@ sub build_tabs ($self, $char, $type, $explicit_overrides = {}) {
     );
 
     my $overrides = {
-        %{ $self->_eligibility_overrides($char, $base) },
+        %{ $self->_eligibility_overrides($char, $base, $type) },
         %$explicit_overrides,
     };
 
@@ -85,7 +85,7 @@ sub build_tabs ($self, $char, $type, $explicit_overrides = {}) {
 # transitions tables are the single source of truth (see Activity.pm
 # "AP ownership"). Never hardcode a threshold here that duplicates an
 # ap_cost; change the Action definition and every read side follows.
-sub _eligibility_overrides ($self, $char, $base) {
+sub _eligibility_overrides ($self, $char, $base, $type) {
     my $overrides = {};
     return $overrides unless $char;
     my $ap = $char->getCol('action_points') // 0;
@@ -108,11 +108,21 @@ sub _eligibility_overrides ($self, $char, $base) {
         }
     }
     if ($base->{pawn}{active}) {
-        my $cost = $self->app->pawn->ap_cost_for('offer');
-        if ($ap < $cost) {
-            $overrides->{pawn} = { active => 0, reason => 'No AP remaining' };
-        } elsif (!$self->app->pawn_calculator->has_banned_items($char)) {
-            $overrides->{pawn} = { active => 0, reason => 'No restricted items' };
+        # One activity at a time: Controller::_activity_action refuses pawn
+        # offers while a different activity is in flight, so the tab must
+        # not advertise pawn in that case — same pattern as the prospecting
+        # context in BASE_TAB. Without this the pawn view offered PAWN
+        # buttons that always 400'd and bounced the player back to market.
+        if ($type && $type ne 'pawn') {
+            $overrides->{pawn} = { active => 0,
+                reason => 'Finish your current market visit first' };
+        } else {
+            my $cost = $self->app->pawn->ap_cost_for('offer');
+            if ($ap < $cost) {
+                $overrides->{pawn} = { active => 0, reason => 'No AP remaining' };
+            } elsif (!$self->app->pawn_calculator->has_banned_items($char)) {
+                $overrides->{pawn} = { active => 0, reason => 'No restricted items' };
+            }
         }
     }
     return $overrides;

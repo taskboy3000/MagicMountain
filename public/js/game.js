@@ -139,7 +139,24 @@ async function api(path, { body, method } = {}) {
     return;
   }
   if (data.csrf_token) CSRF_TOKEN = data.csrf_token;
+  data._httpStatus = resp.status;
   return data;
+}
+
+// ── Context-bar notices ────────────────────────────────────────────
+// Transient one-line messages in the device's bottom strip. Action
+// failures used to silently reload the page, which bounced players back
+// to the in-flight activity's tab with no explanation; now the server's
+// error text is shown here instead.
+function setContextNotice(text, isError) {
+  const bar = document.getElementById('context-bar');
+  if (!bar) return;
+  bar.textContent = text;
+  bar.classList.toggle('mm-context-error', !!isError);
+}
+
+function clearContextNotice() {
+  setContextNotice('\u00a0', false);
 }
 
 // ── Generic action handler (POST + JSON) ──────────────────────────
@@ -157,7 +174,15 @@ async function handleAction(btn) {
   }
   const data = await api(actionUrl, { method, body: Object.keys(body).length ? body : undefined });
   if (!data) { btn.disabled = false; return; }
-  if (!data.ok) { btn.disabled = false; window.location.href = _gameBootstrapUrl; return; }
+  if (!data.ok) {
+    btn.disabled = false;
+    // Session expiry must re-bootstrap; any other refusal shows the
+    // server's message in the context bar instead of reloading.
+    if (data._httpStatus === 401) { window.location.href = _gameBootstrapUrl; return; }
+    setContextNotice(data.error || 'Action failed', true);
+    return;
+  }
+  clearContextNotice();
   if (data.result === 'sold' || data.result === 'sold_more' || data.result === 'breakthrough') playSale();
   if (data.result === 'collapse' || data.result === 'sent_away' || data.result === 'customer_left' || data.result === 'over_budget') playFail();
   if (data.result === 'stopped') playStop();
