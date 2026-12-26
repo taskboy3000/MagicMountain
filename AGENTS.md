@@ -79,6 +79,25 @@ from this rule.
 - **Coverage**: `make cover && make report` before commit (85%+).
 - **Tests**: `Test::Mojo` integration. Use Model objects (`->create`, `->save`)
   to set up state in tempdirs — never `write_file` to `*.json`.
+- **Chrome for forensic analysis only — never a committed test dependency**:
+  Chrome is available on this host (10.0.0.120, macOS). Use it for deeper
+  forensic analysis of the UI and game play (visual inspection, rendering
+  checks, interaction playback, screenshots, DOM/network capture). Do NOT make
+  committed tests depend on Chrome: automated/CI tests must remain headless,
+  browser-free (e.g. `Test::Mojo` + `bin/walkthrough`). Chrome is an ad-hoc
+  diagnostic tool for agents and humans, not part of the test suite.
+  - Binary: `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`
+    (Chrome 159, verified 2026-12-26). Node v24 is installed; puppeteer and
+    playwright are NOT — drive Chrome via raw CDP over WebSocket, or
+    `npx puppeteer` if a library is worth fetching.
+  - The user's regular Chrome session runs on this host. NEVER attach to,
+    kill, or reuse it. Always launch a separate headless instance with its own
+    profile dir:
+    `"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --remote-debugging-port=9222 --user-data-dir=$TMPDIR/chrome-forensic-profile --no-first-run about:blank &`
+  - Verify CDP is up via `curl http://127.0.0.1:9222/json/version` (CDP 1.3);
+    kill the probe with `pkill -f chrome-forensic-profile` when done.
+  - Point it at the dev server (`bash start.sh`, http://127.0.0.1:9000/) when
+    inspecting live game play.
 - **Walkthrough**: Every endpoint change updates `bin/walkthrough`.
 - **TUNING.md**: Update `docs/TUNING.md` when changing defaults or content YAML.
 - **State files before writing**: For non-trivial changes, name the affected files
