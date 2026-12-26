@@ -29,14 +29,16 @@ sub finalize ($self) {
 
     $app->shed->load;
     my %clearance;
-    for my $sid (keys %{ $app->shed->table }) {
-        my $row = $app->shed->get($sid) or next;
+    my $shed_items = $app->shed->find(sub { 1 });
+    my @ids_to_delete;
+    for my $row (@$shed_items) {
         my $char_id = $row->getCol('char_id') or next;
         my $cref = $app->characters->get($char_id) or next;
         next unless $cref->getCol('season_id') eq $season_id;
         $clearance{$char_id} += ($row->getCol('decayed_value') // 0);
-        $app->shed->delete($sid);
+        push @ids_to_delete, $row->getCol('id');
     }
+    $app->shed->delete_many(@ids_to_delete) if @ids_to_delete;
     my $total_discard = scalar keys %clearance;
     $app->log->info("Discarded $total_discard shed items.");
 

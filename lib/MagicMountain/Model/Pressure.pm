@@ -23,37 +23,46 @@ sub _find_active ($self, $char_id, $faction_id, $age_key, $max_age_days = undef)
     my $now    = CORE::time;
     my $cutoff = defined $max_age_days ? $now - ($max_age_days * 86400) : 0;
     my $faction_allowed = !defined $faction_id;
+    my $consumed_col = $self->_consumed_col($age_key);
 
     my @matches = grep {
-        $_->{$age_key}              eq $char_id
-        && ($faction_allowed       || $_->{faction_id} eq $faction_id)
-        && !$_->{ $self->_consumed_col($age_key) }
-        && ($_->{createdAt} // 0)  >= $cutoff
-    } values %{$self->table};
+        $_->getCol($age_key) eq $char_id
+        && ($faction_allowed || $_->getCol('faction_id') eq $faction_id)
+        && !$_->getCol($consumed_col)
+        && ($_->getCol('createdAt') // 0) >= $cutoff
+    } @{ $self->find(sub {
+        my $row = $_[0];
+        return $row->{$age_key} eq $char_id
+            && ($faction_allowed || $row->{faction_id} eq $faction_id);
+    }) };
 
     {
         # Purge stale unconsumed rows (past the max_age_days cutoff) AND
         # fully-consumed rows (both consumed flags set) regardless of age.
         # This keeps pressures.json clean without a maintenance hook.
         my @purge = grep {
-            ($_->{$age_key} eq $char_id)
-            && ($faction_allowed || $_->{faction_id} eq $faction_id)
+            $_->getCol($age_key) eq $char_id
+            && ($faction_allowed || $_->getCol('faction_id') eq $faction_id)
             && (
                # Stale: still active on this side but too old
                (defined $max_age_days
-                && !$_->{ $self->_consumed_col($age_key) }
-                && ($_->{createdAt} // 0) < $cutoff)
+                && !$_->getCol($consumed_col)
+                && ($_->getCol('createdAt') // 0) < $cutoff)
                ||
                # Fully consumed both sides — clean up regardless of age
-               ($_->{target_consumed} && $_->{attacker_consumed})
+               ($_->getCol('target_consumed') && $_->getCol('attacker_consumed'))
             )
-        } values %{$self->table};
+        } @{ $self->find(sub {
+            my $row = $_[0];
+            return $row->{$age_key} eq $char_id
+                && ($faction_allowed || $row->{faction_id} eq $faction_id);
+        }) };
         if (@purge) {
-            $self->delete_many(map { $_->{id} } @purge);
+            $self->delete_many(map { $_->getCol('id') } @purge);
         }
     }
 
-    return [ map { $self->get($_->{id}) } @matches ];
+    return [ map { $self->get($_->getCol('id')) } @matches ];
 }
 
 sub find_active_for_target ($self, $char_id, $faction_id, $max_age_days = undef) {

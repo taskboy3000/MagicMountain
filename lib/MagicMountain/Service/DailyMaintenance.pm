@@ -37,11 +37,10 @@ sub run_day ($self, $maint) {
     my $shed = $self->app->shed;
     $shed->load;
 
-    for my $id (keys %{ $shed->table }) {
-        my $item = $shed->get($id) or next;
+    my $items = $shed->find(sub { 1 });
+    for my $item (@$items) {
         my ($decayed_value, $multipler) = $item->apply_daily_decay();
-        # ensure updated row data
-        $item = $shed->get($id);
+        $item->save;
         $self->app->log_event({
             type         => 'decay_tick',
             shed_item_id => $item->getCol('id'),
