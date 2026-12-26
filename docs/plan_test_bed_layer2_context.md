@@ -10,6 +10,14 @@ scratch (`.arch-review/`, `.pi/`, `arch-violations.md`, `failed.md`,
 `fixes.todo`, `howto-deligate.md`, `scan_instructions.txt`, `todo.md`) —
 none of it is Layer-2 work. Layer 1 is committed and done.
 
+**Progress since capture:** 2.1 landed — `t/contract_actions.t` (13
+subtests): all 7 `_self` producers + the separate nav tab contract, with
+a mutation check proving the validator rejects required-field removal.
+Findings pinned in the file: §6 flat-field-set doc drift and the
+`Service::PvP` `attrs.confirm` vs `game.js` `data-confirm` mismatch (the
+pvp confirm dialog never fires — fix pending user decision). Next per
+the plan's sequencing: **2.3** (gameplay invariant suite).
+
 ---
 
 ## Verified baseline facts (re-confirm if suspicious)

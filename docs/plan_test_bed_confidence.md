@@ -46,7 +46,7 @@ Gameplay adjustments flow through a known set of seams. Each gets a contract
 test that fails when the *interface* changes, independent of implementation.
 Contracts test public seams only (pairs with P4.3 below).
 
-- [ ] **2.1 — `_self.actions` contract test.** Every view-state endpoint
+- [x] **2.1 — `_self.actions` contract test.** Every view-state endpoint
   (prospecting, market, shed, skills, idle, account, pawn, pvp, home, nav)
   returns `_self.actions` with the documented field set (`url`, `method`,
   `label` required; `id`, `class`, `confirm`, `redirect`, `disabled`, `data`
@@ -56,6 +56,20 @@ Contracts test public seams only (pairs with P4.3 below).
   prospecting/market in `t/controller_web.t`.
   *Done when:* every view-state endpoint is asserted; removing a required
   field fails the test.
+  *Landed 2026-12-26:* `t/contract_actions.t` (13 subtests, ~3 s). Pins the
+  **actual** wire shape — `{ label, attrs }` — verified against all 7
+  producers, `action_buttons.html.ep`, and `game.js handleAction`; covers
+  idle, prospecting (scan + event-choice), market (negotiating + pending
+  counter), shed, skills (disabled + affordable), account, pvp (disabled +
+  affordable), and the separate nav tab contract (no `_self`; tab
+  `action_url`). A JSON round-trip mutation subtest proves the validator
+  rejects removals (done-when proven; also verified end-to-end by mutating
+  a producer). Two findings: (1) ARCHITECTURE.md §6's flat field set
+  (`url`/`method`/`data`) is doc drift — the test pins the real shape and
+  negatively asserts no flat keys; (2) `Service::PvP` emits `attrs.confirm`
+  but `game.js` reads `btn.dataset.confirm` (`data-confirm`), so the pvp
+  confirm dialog never fires — latent bug, TODO-pinned in the test, fix
+  pending user decision.
 - [ ] **2.2 — Response-shape golden tests.** Assert the top-level key set of
   `/game` and the fragment endpoints is stable (`ok`, `player`,
   `prospecting`, `market_visit`, `shed`, `season`, ...). Snapshot-style
@@ -78,6 +92,30 @@ Contracts test public seams only (pairs with P4.3 below).
   15 vs production 20 — the same divergence could reappear silently).
   *Done when:* a parity test fails if simulate's AP economy or event
   resolution diverges from the HTTP path.
+
+### Follow-ups filed from 2.1 (2026-12-26)
+
+User decision 2026-12-26: 2.1 ships tests-only; the two findings below
+become separate changes.
+
+- [ ] **F1 — ARCHITECTURE.md §6 rewrite to the real action shape.** §6
+  documents a flat `_self.actions` field set (`url`, `method`, `label`
+  required; `id`, `class`, `confirm`, `redirect`, `disabled`, `data`
+  optional) that no producer, `action_buttons.html.ep`, or `game.js`
+  uses. The real contract is `{ label, attrs }`, attrs carrying
+  `data-action-url`, `data-method`, `data-*` body params (camelCase →
+  snake_case), `data-redirect`, bare `disabled`, `id`/`class`.
+  `t/contract_actions.t` pins the real shape (including negative
+  assertions against the flat keys). Rewrite §6, then `/arch-review`
+  (architecture doc).
+- [ ] **F2 — PvP confirm dialog never fires.** `Service::PvP`
+  `_rival_actions` emits `attrs.confirm`, but `game.js handleAction`
+  reads `btn.dataset.confirm` (the `data-confirm` attribute); a bare
+  `confirm` HTML attribute is never read, so pressure actions execute
+  with no confirmation — a misclick spends scrap. Fix: rename the key to
+  `data-confirm` in `Service/Pvp.pm` (one line; behavior change: the
+  dialog starts firing, which was the original intent), and flip the
+  TODO pin in `t/contract_actions.t` to assert `data-confirm`.
 
 ## Layer 3 — Suite speed & hygiene (enables confidence)
 
