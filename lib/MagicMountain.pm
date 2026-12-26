@@ -383,6 +383,12 @@ sub startup ($self) {
     }
 
 
+    # All content/session helpers MUST be registered before ensureActiveSeason
+    # and catch_up_missed_cycles: those paths reach Service::Dominance, whose
+    # profiles accessor calls $app->factions_data. Mojolicious helpers are not
+    # methods on the app until registered, so registering them afterwards made
+    # startup die with "Can't locate object method factions_data" whenever the
+    # server booted with missed maintenance cycles.
     $self->install_helpers();
 
     if (!$ENV{MM_SKIP_CATCHUP} && !$self->ensureActiveSeason) {
@@ -394,79 +400,8 @@ sub startup ($self) {
     $self->renderer->cache->max_keys(0);
     $self->defaults(layout => 'default');
 
-    $self->helper(is_maintenance => sub ($c) {
-        return $c->app->maintenance->in_maintenance;
-    });
-
-    $self->helper(is_bot_window => sub ($c) {
-        return $c->app->maintenance->bot_window_open;
-    });
-
-    $self->helper(skills_data => sub ($c) {
-        state $data = YAML::XS::LoadFile($c->app->home . '/content/skills.yml');
-        return $data->{skills};
-    });
-
-    $self->helper(csrf_token => sub ($c) {
-        my $token = $c->session('csrf_token');
-        if (!$token) {
-            my @chars = ('a'..'z', 'A'..'Z', '0'..'9');
-            $token = join '', map { $chars[rand @chars] } 1..32;
-            $c->session(csrf_token => $token);
-        }
-        return $token;
-    });
-
-    $self->helper(factions_data => sub ($c) {
-        state $data = YAML::XS::LoadFile($c->app->home . '/content/factions.yml');
-        return $data->{factions};
-    });
-
-    $self->helper(references_data => sub ($c) {
-        state $data = YAML::XS::LoadFile($c->app->home . '/content/references.yml');
-        return $data->{entries} // [];
-    });
-
-    $self->helper(advisories => sub ($c) {
-        state $data = YAML::XS::LoadFile($c->app->home . '/content/flavor/advisories.yml');
-        return $data->{advisories};
-    });
-
-    $self->helper(negotiation_reactions => sub ($c) {
-        state $data = YAML::XS::LoadFile($c->app->home . '/content/flavor/negotiation_reactions.yml');
-        return $data->{negotiation_reactions};
-    });
-
-    $self->helper(customer_portraits => sub ($c) {
-        my $dir = $c->app->home . '/public/images/portraits';
-        opendir my $dh, $dir or return [];
-        my %seen;
-        while (my $f = readdir $dh) {
-            $seen{$1} = 1 if $f =~ /^(.+?)_happy\.svg$/;
-        }
-        closedir $dh;
-        return [ sort keys %seen ];
-    });
-
     # Fragment format for resource endpoints (Phase 1)
     $self->types->type(fragment => 'text/html');
-
-    $self->helper(current_player => sub ($c) {
-        my $player_id = $c->session('playerId');
-        return unless $player_id;
-        $c->app->session_store->load;
-        my $session = $c->app->session_store->find_by_player_id($player_id);
-        return unless $session;
-        my $timeout = $c->app->config->{session_timeout_minutes} // 30;
-        if ($session->is_expired($timeout)) {
-            $c->app->session_store->delete($session->getCol('id'));
-            $c->session(expires => 1);
-            return;
-        }
-        my $last = $session->getCol('last_active') // 0;
-        $session->touch if time - $last >= 10;
-        return $player_id;
-    });
 
     if ($self->mode ne 'test') {
         Mojo::IOLoop->recurring(60 => sub {
@@ -691,14 +626,85 @@ sub ensureActiveSeason ($self) {
 
 
 sub install_helpers ($self) {
-    my %helpers = (
-                   artifact_value_label => sub ($c, $value) {
-                       return $c->app->artifact_value_label->value_label($value);
-                   }
-                  );
+    # NOTE: register each helper with its own helper() call. Mojolicious's
+    # Renderer::add_helper consumes exactly one (name, code) pair, so
+    # $self->helper(%hash) silently registers only one of them.
+    $self->helper(artifact_value_label => sub ($c, $value) {
+        return $c->app->artifact_value_label->value_label($value);
+    });
 
+    $self->helper(is_maintenance => sub ($c) {
+        return $c->app->maintenance->in_maintenance;
+    });
 
-    return $self->helper(%helpers);
+    $self->helper(is_bot_window => sub ($c) {
+        return $c->app->maintenance->bot_window_open;
+    });
+
+    $self->helper(skills_data => sub ($c) {
+        state $data = YAML::XS::LoadFile($c->app->home . '/content/skills.yml');
+        return $data->{skills};
+    });
+
+    $self->helper(csrf_token => sub ($c) {
+        my $token = $c->session('csrf_token');
+        if (!$token) {
+            my @chars = ('a'..'z', 'A'..'Z', '0'..'9');
+            $token = join '', map { $chars[rand @chars] } 1..32;
+            $c->session(csrf_token => $token);
+        }
+        return $token;
+    });
+
+    $self->helper(factions_data => sub ($c) {
+        state $data = YAML::XS::LoadFile($c->app->home . '/content/factions.yml');
+        return $data->{factions};
+    });
+
+    $self->helper(references_data => sub ($c) {
+        state $data = YAML::XS::LoadFile($c->app->home . '/content/references.yml');
+        return $data->{entries} // [];
+    });
+
+    $self->helper(advisories => sub ($c) {
+        state $data = YAML::XS::LoadFile($c->app->home . '/content/flavor/advisories.yml');
+        return $data->{advisories};
+    });
+
+    $self->helper(negotiation_reactions => sub ($c) {
+        state $data = YAML::XS::LoadFile($c->app->home . '/content/flavor/negotiation_reactions.yml');
+        return $data->{negotiation_reactions};
+    });
+
+    $self->helper(customer_portraits => sub ($c) {
+        my $dir = $c->app->home . '/public/images/portraits';
+        opendir my $dh, $dir or return [];
+        my %seen;
+        while (my $f = readdir $dh) {
+            $seen{$1} = 1 if $f =~ /^(.+?)_happy\.svg$/;
+        }
+        closedir $dh;
+        return [ sort keys %seen ];
+    });
+
+    $self->helper(current_player => sub ($c) {
+        my $player_id = $c->session('playerId');
+        return unless $player_id;
+        $c->app->session_store->load;
+        my $session = $c->app->session_store->find_by_player_id($player_id);
+        return unless $session;
+        my $timeout = $c->app->config->{session_timeout_minutes} // 30;
+        if ($session->is_expired($timeout)) {
+            $c->app->session_store->delete($session->getCol('id'));
+            $c->session(expires => 1);
+            return;
+        }
+        my $last = $session->getCol('last_active') // 0;
+        $session->touch if time - $last >= 10;
+        return $player_id;
+    });
+
+    return $self;
 }
 
 
