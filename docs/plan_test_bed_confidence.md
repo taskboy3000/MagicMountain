@@ -1,14 +1,12 @@
 # Plan — Test-Bed Confidence for Gameplay Changes
 
-**Status:** approved direction 2026-12-26; Layer 1, 2.1 (`c7b2a86`), and
-2.3 ("Add gameplay invariant suite") done; Layer 2 (2.2, 2.4) and Layer 3
-pending.
+**Status:** approved direction 2026-12-26; Layer 1, and Layer 2 (2.1
+`c7b2a86`, 2.3 `7dae6a3`, 2.2 + 2.4 this session) done; Layer 3 pending.
 **Goal:** make gameplay adjustments (D1 push-loop tension, D2 negotiation
 reachability, future balance work) safe: a fast test bed, contract coverage
 on the interfaces gameplay changes touch, and a suite that survives refactors.
-**Resume here:** `docs/plan_test_bed_layer2_context.md` — verified ground
-truth (git state, code seams, baseline facts) and the step-by-step resume
-checklist for Layer 2.
+**Resume here:** Layer 3 (3.1 TestWorld builder first — it makes every
+subsequent test edit cheaper), then the F1–F5 follow-ups.
 
 Evidence base: `docs/review/ACTION_ITEMS.md` (P4.x, P5.x) and
 `docs/review/02b-test-suite-synthesis.md`. Facts below re-verified 2026-12-26:
@@ -73,11 +71,27 @@ Contracts test public seams only (pairs with P4.3 below).
   but `game.js` reads `btn.dataset.confirm` (`data-confirm`), so the pvp
   confirm dialog never fires — latent bug, TODO-pinned in the test, fix
   pending user decision.
-- [ ] **2.2 — Response-shape golden tests.** Assert the top-level key set of
+- [x] **2.2 — Response-shape golden tests.** Assert the top-level key set of
   `/game` and the fragment endpoints is stable (`ok`, `player`,
   `prospecting`, `market_visit`, `shed`, `season`, ...). Snapshot-style
   assertions; catch accidental field drops during refactors.
   *Done when:* dropping or renaming a documented top-level key fails CI.
+  *Landed 2026-12-26:* `t/contract_response_shape.t` (13 subtests, ~4 s).
+  Pins the top-level key set of `/game` (authenticated 200 + the anonymous
+  401 error shape) and every fragment endpoint the plan names
+  (`Controller::{Home,Shed,Skills,Idle,Crier,Factions,Reference,Account,
+  Result}`), plus the activity views (`/prospecting`, `/market`: 204 while
+  idle, golden key set in flight). Two nested goldens ride along with the
+  client contract cited at each assertion: `/game` `player`+`season`
+  (the JS status strip and Bot::Routine read them by name) and `/shed`
+  item keys (the bot sell/pawn policies read raw `decayed_value`/
+  `original_value`/`banned` off the JSON — TUNING.md). `/game`'s JSON
+  branch needs an explicit `Accept: application/json` — `respond_to`
+  negotiates HTML otherwise — so the test sends it, like every real client
+  (game.js `api()`, Bot::Agent). Mutation-proved: dropping `world_message`
+  (top-level) and `scrap` (nested `player`) from the `/game` producer each
+  failed exactly their golden. Doc finding filed as F5 below (the response
+  shape is documented nowhere; the test file is the source of truth).
 - [x] **2.3 — Gameplay invariant suite.** Consolidate the gameplay-relevant
   laws into one `t/gameplay_invariants.t` (<2 s): score never decreases;
   collapse = zero salvage; AP deducted at begin is non-refundable; PvP
@@ -97,7 +111,7 @@ Contracts test public seams only (pairs with P4.3 below).
   two-way, and changing the clearance rate 0.25→0.50 each failed exactly
   the one law subtest they violated. Two doc-drift findings filed as F3/F4
   below (tests pin real behavior; §7 rewrites pending user decision).
-- [ ] **2.4 — Sim-vs-prod parity check.** Run `Command::simulate` for N days
+- [x] **2.4 — Sim-vs-prod parity check.** Run `Command::simulate` for N days
   in a tempdir; assert the transcript event stream matches a seeded
   expectation (or at minimum: no errors, all choice events resolve, AP
   economy matches config). Permanently catches the "sims measured a
@@ -105,6 +119,27 @@ Contracts test public seams only (pairs with P4.3 below).
   15 vs production 20 — the same divergence could reappear silently).
   *Done when:* a parity test fails if simulate's AP economy or event
   resolution diverges from the HTTP path.
+  *Landed 2026-12-26:* `t/sim_parity.t` (5 subtests, ~5 s). Drives
+  `Command::simulate` (2–3 bots, seeded, self-contained profile) and the
+  HTTP path (Test::Mojo) against the same production machinery. Pins:
+  (1) sim bots are seeded with the config's `default_action_points` —
+  captured at the `SeasonFinalizer` boundary, because the finalizer deletes
+  the season's characters at the end of every sim run (the P2.1 regression
+  gate); (2) no sim event reports AP above the config cap and every
+  `ap_cost` stamp is non-negative; (3) the HTTP prospecting flow's event
+  vocabulary (`artifact_start`/`push`/`stop`/`shed_entry`) is a subset of
+  the sim's, with the begin event's AP == cap − transitions cost and
+  `ap_cost` taken from the transitions table; (4) a seeded choice event
+  resolves through the HTTP path and lands in the transcript as
+  `event_choice` (events are suppressed in test mode and no content file
+  defines a choice event yet, so the seeding is the established forcing
+  pattern); (5) the production maintenance callback — the same one simulate
+  invokes between bot days — resets AP to the character's cap, proven with
+  a character whose AP deliberately differs from the config default (the
+  reset follows the character, not a hardcoded number). Mutation-proved
+  twice: reintroducing the literal-15 sim AP failed exactly the P2.1 gate
+  (got 15, expected 20); making prospecting `begin` not deduct AP failed
+  exactly the two HTTP-side AP assertions (got 21, expected 19).
 
 ### Follow-ups filed from 2.1 (2026-12-26)
 
@@ -157,6 +192,19 @@ separate change needing `/arch-review` (same pattern as F1).
   players; carried in the /shed JSON for bots" (or whatever the
   arch-review decides).
 
+### Follow-ups filed from 2.2 (2026-12-26)
+
+- [ ] **F5 — response shapes are documented nowhere.** The 2.2 goldens pin
+  the top-level key sets of `/game` and every fragment endpoint, but no doc
+  describes them: the old GAME_ARCHITECTURE.md §13.4 (removed in the
+  ARCHITECTURE.md split) was the only place these shapes existed, and
+  ARCHITECTURE.md §3's boundary table says who *produces* the shapes but not
+  what they *are*. The test file (`t/contract_response_shape.t`, with the
+  client contract cited at each nested golden) is currently the source of
+  truth. Either add a short response-shape section to ARCHITECTURE.md §3
+  (or GAME_MECHANICS.md's API surface) pointing at the test as the
+  executable contract, or record the decision that the test IS the doc.
+
 ## Layer 3 — Suite speed & hygiene (enables confidence)
 
 - [ ] **3.1 — P4.1 `TestWorld` shared fixture builder.** One builder
@@ -185,8 +233,9 @@ separate change needing `/arch-review` (same pattern as F1).
 
 ## Sequencing
 
-1. **Layer 2 (2.1 → 2.3 → 2.2 → 2.4)** before starting D1/D2 implementation
-   — the contract net is the prerequisite the user asked for.
+1. **Layer 2 (2.1 → 2.3 → 2.2 → 2.4) — DONE 2026-12-26** (`c7b2a86`,
+   `7dae6a3`, 2.2 + 2.4 this session). The contract net is in place for
+   D1/D2 gameplay work.
 2. **Layer 3 (3.1 → 3.3 → 3.2 → 3.4)** can run in parallel or after; suite
    hygiene, not a blocker for gameplay work. 3.1 first because it makes
    every subsequent test edit cheaper.
