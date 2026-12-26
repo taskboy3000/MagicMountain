@@ -1,7 +1,8 @@
 # Plan — Test-Bed Confidence for Gameplay Changes
 
-**Status:** approved direction 2026-12-26; Layer 1 + Layer 2 item 2.1 done
-(`c7b2a86`); Layer 2 (2.2–2.4) and Layer 3 pending.
+**Status:** approved direction 2026-12-26; Layer 1, 2.1 (`c7b2a86`), and
+2.3 ("Add gameplay invariant suite") done; Layer 2 (2.2, 2.4) and Layer 3
+pending.
 **Goal:** make gameplay adjustments (D1 push-loop tension, D2 negotiation
 reachability, future balance work) safe: a fast test bed, contract coverage
 on the interfaces gameplay changes touch, and a suite that survives refactors.
@@ -77,7 +78,7 @@ Contracts test public seams only (pairs with P4.3 below).
   `prospecting`, `market_visit`, `shed`, `season`, ...). Snapshot-style
   assertions; catch accidental field drops during refactors.
   *Done when:* dropping or renaming a documented top-level key fails CI.
-- [ ] **2.3 — Gameplay invariant suite.** Consolidate the gameplay-relevant
+- [x] **2.3 — Gameplay invariant suite.** Consolidate the gameplay-relevant
   laws into one `t/gameplay_invariants.t` (<2 s): score never decreases;
   collapse = zero salvage; AP deducted at begin is non-refundable; PvP
   pressure clamps are one-way downward; saturation floor respected; one
@@ -86,6 +87,16 @@ Contracts test public seams only (pairs with P4.3 below).
   distinguish "broke a law" from "moved a number".
   *Done when:* one file asserts every law in ARCHITECTURE.md §7; each
   assertion has a comment linking to the law.
+  *Landed 2026-12-26:* `t/gameplay_invariants.t` (23 subtests, ~2 s). All
+  14 §7 laws asserted through production entry points (HTTP routes, the
+  maintenance callback, `SeasonFinalizer`), each subtest commented with its
+  law. The three scattered files keep their non-law coverage (model-layer
+  validation units, the P2.1 AP-ownership gate, pawn exhaustion flow) — the
+  new file asserts the laws themselves, not their setup. Mutation-proved
+  three ways: dropping the sale score award, making the saturation floor
+  two-way, and changing the clearance rate 0.25→0.50 each failed exactly
+  the one law subtest they violated. Two doc-drift findings filed as F3/F4
+  below (tests pin real behavior; §7 rewrites pending user decision).
 - [ ] **2.4 — Sim-vs-prod parity check.** Run `Command::simulate` for N days
   in a tempdir; assert the transcript event stream matches a seeded
   expectation (or at minimum: no errors, all choice events resolve, AP
@@ -118,6 +129,33 @@ become separate changes.
   `data-confirm` in `Service/Pvp.pm` (one line; behavior change: the
   dialog starts firing, which was the original intent), and flip the
   TODO pin in `t/contract_actions.t` to assert `data-confirm`.
+
+### Follow-ups filed from 2.3 (2026-12-26)
+
+Both are §7 wording drift found while writing the invariant suite. The
+test pins the real behavior with a TODO comment; the §7 rewrite is a
+separate change needing `/arch-review` (same pattern as F1).
+
+- [ ] **F3 — §7.12 bot-transcript clause contradicts the code.** §7.12
+  says bot events go to a separate `transcript_bots.jsonl`, but no such
+  code path exists in `lib/` and GAME_MECHANICS.md says the opposite:
+  bot events MUST go to the one main transcript (per-player metrics;
+  `transcript_cb` was removed from MagicMountain.pm — only
+  `Command/simulate.pm:220` still sets it). `t/gameplay_invariants.t`
+  asserts the real behavior (all events, `is_bot=1` included, in the
+  main transcript; exactly one transcript file). Rewrite the §7.12
+  clause to match GAME_MECHANICS.md.
+- [ ] **F4 — §7.7 "never rendered" vs the /shed JSON passthrough.** Law 7
+  says the exact `decayed_value` is "server-only, never rendered", but
+  `Controller/Shed.pm:77` includes it in the `/shed` JSON and
+  `templates/components/salvage_ledger.html.ep:18` renders `current_value`
+  through `artifact_value_label` (tier labels, not the raw number).
+  TUNING.md:107 documents the JSON passthrough as intentional ("Bots read
+  the raw `decayed_value` off `/shed` instead"). The law-7 subtest pins
+  the actual contract: player UI sees ranges/labels; the exact number is
+  API data for the bot economy. Reword §7.7 to say "never rendered to
+  players; carried in the /shed JSON for bots" (or whatever the
+  arch-review decides).
 
 ## Layer 3 — Suite speed & hygiene (enables confidence)
 

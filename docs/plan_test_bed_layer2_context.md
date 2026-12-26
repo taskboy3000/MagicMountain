@@ -11,11 +11,13 @@ re-captured after 2.1 landed.
 `howto-deligate.md`, `scan_instructions.txt`, `todo.md`) — none of it is
 Layer-2 work. Layer 1 and Layer 2 item 2.1 are committed and done.
 
-**Status:** 2.1 done (`t/contract_actions.t`, 13 subtests, ~3 s). Next per
-the plan's sequencing (2.1 → 2.3 → 2.2 → 2.4): **2.3 — gameplay invariant
-suite** (`t/gameplay_invariants.t`). Two findings from 2.1 are filed as
-F1/F2 in the plan file's "Follow-ups filed from 2.1" section (user
-decision: tests-only commit; both become separate changes):
+**Status:** 2.1 done (`t/contract_actions.t`, 13 subtests, ~3 s) and 2.3
+done (`t/gameplay_invariants.t`, 23 subtests, ~2 s, committed as "Add
+gameplay invariant suite (Layer 2 item 2.3)"). Next per the plan's sequencing
+(2.1 → 2.3 → 2.2 → 2.4): **2.2 — response-shape golden tests**, then 2.4.
+Four findings are filed as F1–F4 in the plan file's follow-up sections
+(user decision pattern: tests pin real behavior; doc/code rewrites become
+separate changes):
 
 - **F1** — ARCHITECTURE.md §6 documents a flat `_self.actions` field set
   (`url`/`method`/`data`…) that matches neither the producers nor the
@@ -26,6 +28,17 @@ decision: tests-only commit; both become separate changes):
   PvP pressure confirm dialog never fires; a misclick spends scrap.
   One-line fix (`confirm` → `data-confirm`) is a behavior change — flip
   the TODO pin in `t/contract_actions.t` when fixing.
+- **F3** — §7.12 says bot events go to a separate `transcript_bots.jsonl`;
+  no such code path exists and GAME_MECHANICS.md requires the opposite
+  (all events, bots included, in the one main transcript). The law-12
+  subtest in `t/gameplay_invariants.t` pins the real behavior; the §7.12
+  clause needs a rewrite pending user decision.
+- **F4** — Law 7 says exact `decayed_value` is "server-only, never
+  rendered", but `Controller/Shed.pm` carries it in the `/shed` JSON
+  (documented in TUNING.md:107 as intentional — bots read it) and the
+  ledger fragment renders it through `artifact_value_label` tiers. The
+  law-7 subtest pins the actual contract; §7.7 wording needs a rewrite
+  pending user decision.
 
 ---
 
@@ -68,7 +81,7 @@ the test keeps the two contracts distinct. State preconditions (event
 choices, pending counter) seed through the activity models' public
 accessors. If you touch action producers, run this file first.
 
-### 2.2 Response-shape golden tests — NEXT-ISH (after 2.3)
+### 2.2 Response-shape golden tests — NEXT
 `/game` JSON assembled in `Controller/Game.pm` via `Service/CharacterView.pm`
 (`prospecting_view`, `player_skills`, `shed_items`). Documented top-level
 keys: `ok`, `player`, `prospecting`, `market_visit`, `shed`, `season`,
@@ -76,14 +89,34 @@ keys: `ok`, `player`, `prospecting`, `market_visit`, `shed`, `season`,
 (ARCHITECTURE.md §6 / old GAME_ARCHITECTURE §13.4). Fragment endpoints under
 `Controller::{Home,Shed,Skills,Idle,Crier,Factions,Reference,Account,Result}`.
 
-### 2.3 Gameplay invariant suite — NEXT
-Laws to assert live in **ARCHITECTURE.md §7** (14 invariants). Existing
-scattered coverage to consolidate (don't duplicate):
-`t/model_character_invariants.t`, `t/ap_ownership.t`, `t/pawn_ap_exhaustion.t`.
-Economy math owners: `Service/Market.pm` (pricing/settlement),
-`Activity/Prospecting.pm` (push/collapse), `Service/PawnCalculator.pm`.
-Done-when: one file asserts every law in §7; each assertion has a comment
-linking to the law; target <2 s.
+### 2.3 Gameplay invariant suite — DONE (2026-12-26, `t/gameplay_invariants.t`)
+23 subtests, ~2 s, all 14 §7 laws asserted through production entry points,
+each subtest commented with its law. Consolidation resolved as: the three
+scattered files keep their non-law coverage (model-layer validation, the
+P2.1 AP-ownership gate, pawn exhaustion flow); the new file asserts the laws
+themselves — nothing duplicated, nothing deleted. Mutation-proved (score
+award dropped / saturation floor two-way / clearance 0.25→0.50 → each
+failed exactly its law subtest). Gotchas learned the hard way, for whoever
+extends the file:
+
+- A bare `Test::Mojo->new($app)` lacks TestEnv's Accept-header hook —
+  without it `respond_to` can't negotiate JSON clauses and POST /sessions
+  answers 204. Use the file's `_mojo_on` helper for second agents.
+- CSRF tokens ride on 200 activity responses but NOT on errors (409s) —
+  a stale `_csrf()` read after a failed subtest hands back `''` and the
+  next write 302s. `_refresh_csrf` re-logs in (idempotent) to recover.
+- `Model::setCol` returns the VALUE, not `$self` — no `->setCol(...)->save`
+  chains.
+- Activity rows are shared in-memory (`$app->activities->table`), so direct
+  model mutation between HTTP calls is visible to the next request — that's
+  the established forcing pattern (`t/activity_prospecting.t`).
+- `/idle` answers 204 while an activity is in flight (legitimate "busy",
+  not an onboarding gate) — clear `pending_activity_id` before route-sweep
+  assertions.
+- Bot login needs the `X-Bot-Service-Token` header (config
+  `bot_service_token`); a bot char without it gets 403.
+- Zero-influence faction_state trips an uninitialized-leader warning in
+  `Crier.pm:97` — fixture gives syndicate influence 5.
 
 ### 2.4 Sim-vs-prod parity
 `perl -Ilib script/mountain simulate` options: `--count --days --seed
@@ -112,14 +145,17 @@ Batch sim tooling for balance (not parity): `bin/run_sims`, `bin/analyze`.
 
 ## Resume checklist for the next session
 
-1. `git log --oneline -3` — confirm HEAD is `c7b2a86` or later; `git status`
-   clean (scratch untracked is fine).
+1. `git log --oneline -3` — confirm HEAD is at or past "Add gameplay
+   invariant suite (Layer 2 item 2.3)"; `git status` clean (scratch
+   untracked is fine).
 2. Read `docs/plan_test_bed_confidence.md` (Layer 2 = items 2.1–2.4; 2.1
-   marked landed; F1/F2 follow-ups listed under Layer 2).
+   and 2.3 marked landed; F1–F4 follow-ups listed under Layer 2).
 3. Re-run `MOJO_MODE=test prove -l t` to confirm the suite is green before
-   adding to it (baseline ~110 s at `c7b2a86`).
-4. Start with **2.3** (`t/gameplay_invariants.t`, one assertion per §7 law,
-   consolidating `model_character_invariants.t` / `ap_ownership.t` /
-   `pawn_ap_exhaustion.t` — don't duplicate). Then 2.2, then 2.4.
+   adding to it (baseline ~110 s + `t/gameplay_invariants.t` ~2 s).
+4. Start with **2.2** (response-shape golden tests: top-level key sets of
+   `/game` and the fragment endpoints; done-when: dropping or renaming a
+   documented top-level key fails CI). Mutation-prove per the constraint
+   below (drop a documented key, watch the golden test fail). Then 2.4.
 5. After each item: `make verify` + affected tests; `make ci-check` before
-   push; commit reason-first. Mark the plan item landed (as done for 2.1).
+   push; commit reason-first. Mark the plan item landed (as done for 2.1
+   and 2.3).
