@@ -1,7 +1,8 @@
 # ProspectBoy 3000 — AGENTS.md
 
 Multiplayer push-your-luck web game. Prospect artifacts → push for value →
-sell to factions. Seasonal (~30 day) tournaments. See `GAME_ARCHITECTURE.md`.
+sell to factions. Seasonal (~30 day) tournaments. Structure and invariants:
+`ARCHITECTURE.md`. Design decisions and future states: `DECISIONS.md`.
 
 ---
 
@@ -20,16 +21,15 @@ perl -Ilib script/mountain bot-turn [bot-id]  # run bot turn(s)
 
 ## Architecture Rules
 
-**Perl backend owns all decisions, game logic, URLs, state.** Templates iterate
-data structures blindly. JS fetches JSON, sets innerHTML, delegates clicks via
-`data-*`. Never hardcode a URL or game rule outside the backend.
+**Perl backend owns all decisions, game logic, URLs, state.** Templates
+iterate data structures blindly. JS fetches JSON, sets innerHTML, delegates
+clicks via `data-*`. Never hardcode a URL or game rule outside the backend.
 
 **Controllers MUST NOT** implement game rules, calculate derived state, build
-recs, assemble narrative, determine navigation policy, or mutate domain objects
-except through model/service APIs. They extract HTTP params, dispatch to
-services/activities, stash, render.
-
-**Services** for extracted logic live in `lib/MagicMountain/Service/`.
+recs, assemble narrative, determine navigation policy, or mutate domain
+objects except through model/service APIs. They extract HTTP params, dispatch
+to services/activities, stash, render. Per-module constraints:
+`ARCHITECTURE.md` §3 (boundary table) and §4 (activity system).
 
 **Activities** subclass `MagicMountain::Activity`. Declare `transitions`,
 implement one handler per action. Dispatch via `$activity->dispatch($char, $action)`.
@@ -43,88 +43,59 @@ model class.
 **All URLs through url_for**: Controllers AND templates MUST generate every
 URL via `url_for('named_route')` — never hardcode a path string like
 `'/market/send_away'`. This is what makes reverse-proxy sub-path deployment
-work: the `url_for` override in `Controller.pm` prepends the proxy prefix
-to every generated URL. Hardcoded paths bypass the override and break behind
-the proxy.
+work: the `url_for` override in `Controller.pm` prepends the proxy prefix to
+every generated URL. Name routes `<resource>#<action>` (`player#show`,
+`market#offer`) so bare path strings stand out. Controllers compute URLs and
+stash them; services receive pre-computed URL strings — NEVER call `url_for`
+inside a service.
 
-**Name routes consistently**: Use `<resource>#<action>` style names
-(`player#show`, `market#offer`) so that bare path strings like `'/game'`
-don't blend in with route names like `game`. A hardcoded `'/game'` jumps
-out when all references are `url_for('game#show')`.
-
-**Controllers compute URLs, templates render them**: Controllers call
-`$self->url_for('route_name')` and stash the result. Services receive URLs
-as pre-computed strings passed from the controller — NEVER call url_for
-inside a service. This keeps URL construction in the controller layer where
-it belongs.
-
-**data-attribute to POST body**: camelCase dataset key → snake_case param name.
-`data-shed-item-id="abc"` → `body.shed_item_id = "abc"`.
+**data-attribute to POST body**: camelCase dataset key → snake_case param
+name. `data-shed-item-id="abc"` → `body.shed_item_id = "abc"`.
 
 **Bots take turns via external command only**: Bots run via `Command::bot_turn`
-(`perl -Ilib script/mountain bot-turn [bot-id]`), not via in-process sync dispatch.
-This is the only production path. `Command::simulate` is a dev/test tool carved out
-from this rule.
+(`perl -Ilib script/mountain bot-turn [bot-id]`), not in-process dispatch.
+`Command::simulate` is a dev/test carve-out.
 
 ---
 
 ## Conventions
 
-- Do not fix a hypothesized cause. First reproduce the reported failure and use a
-  test to prove where it occurs.
-- **CI check**: `make ci-check` before every `git push` — catches test failures,
-  walkthrough regressions, and perlcritic violations before they reach CI.
-  `make verify` is the faster post-implementation gate (structural checks only).
-- **Formatting**: `make indent && make clean` before commit.
-- **Coverage**: `make cover && make report` before commit (85%+).
-- **Tests**: `Test::Mojo` integration. Use Model objects (`->create`, `->save`)
-  to set up state in tempdirs — never `write_file` to `*.json`.
-- **Chrome for forensic analysis only — never a committed test dependency**:
-  Chrome is available on this host (10.0.0.120, macOS). Use it for deeper
-  forensic analysis of the UI and game play (visual inspection, rendering
-  checks, interaction playback, screenshots, DOM/network capture). Do NOT make
-  committed tests depend on Chrome: automated/CI tests must remain headless,
-  browser-free (e.g. `Test::Mojo` + `bin/walkthrough`). Chrome is an ad-hoc
-  diagnostic tool for agents and humans, not part of the test suite.
-  - Binary: `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`
-    (Chrome 159, verified 2026-12-26). Node v24 is installed; puppeteer and
-    playwright are NOT — drive Chrome via raw CDP over WebSocket, or
-    `npx puppeteer` if a library is worth fetching.
-  - The user's regular Chrome session runs on this host. NEVER attach to,
-    kill, or reuse it. Always launch a separate headless instance with its own
-    profile dir:
-    `"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --remote-debugging-port=9222 --user-data-dir=$TMPDIR/chrome-forensic-profile --no-first-run about:blank &`
-  - Verify CDP is up via `curl http://127.0.0.1:9222/json/version` (CDP 1.3);
-    kill the probe with `pkill -f chrome-forensic-profile` when done.
-  - Point it at the dev server (`bash start.sh`, http://127.0.0.1:9000/) when
-    inspecting live game play.
-- **Walkthrough**: Every endpoint change updates `bin/walkthrough`.
-- **TUNING.md**: Update `docs/TUNING.md` when changing defaults or content YAML.
-- **State files before writing**: For non-trivial changes, name the affected files
-  and call path before code. Human reviews for layer violations.
-- **Post-verify**: Run `make verify` after every implementation session.
-  For full proof, trigger the `@post-verify` agent which reads the diff,
-  runs simulations, and produces a pass/fail report.
-- **Commit discipline**: Never commit without review. Group related changes.
-  Message: reason first, then summary of changes.
-- **Plan before build**: When the user says "make a plan," produce only a plan — no code, no tests, no file edits. Wait for explicit approval (e.g. "implement it") before writing any code. Plans may be reviewed by other agents before approval.
-- **Season lifecycle tests exercise production entry points**: Tests that verify season creation, finalization, catch-up maintenance, or bot seeding MUST call the actual production methods (`ensureActiveSeason`, `seed_bots`, `DailyMaintenance::catch_up_missed_cycles`, `SeasonFinalizer::finalize`, `SeasonManager::ensure_season`). Direct model construction (`->create(id => ..., ...)->save`) is acceptable for domain-unit tests (policies, pure functions) and for pre-condition setup, but must not be the only coverage for lifecycle paths. Each lifecycle code path must have at least one test that reaches it through its production caller.
-- **Completion checklist**: Route exercised, stash vars verified, new methods
+- **Reproduce before fixing**: never fix a hypothesized cause; prove where
+  the failure occurs with a test first.
+- **Gates**: `make ci-check` before every push; `make verify` after every
+  implementation session (for full proof, the `@post-verify` agent);
+  `make indent && make clean` and `make cover && make report` (85%+) before
+  commit.
+- **Tests**: `Test::Mojo` integration; set up state with Model objects
+  (`->create`, `->save`) in tempdirs — never `write_file` to `*.json`.
+  Season lifecycle tests (creation, finalization, catch-up, bot seeding) must
+  reach the code through production entry points (`ensureActiveSeason`,
+  `seed_bots`, `catch_up_missed_cycles`, `SeasonFinalizer::finalize`,
+  `SeasonManager::ensure_season`); direct model construction is fine for
+  preconditions and domain-unit tests but must not be the only coverage.
+- **Walkthrough**: every endpoint change updates `bin/walkthrough`.
+- **TUNING.md**: update `docs/TUNING.md` when changing defaults or content
+  YAML.
+- **JavaScript**: ES2015+, `'use strict'` at file scope, no IIFE, `let`/`const`
+  only, arrow functions for callbacks, `URLSearchParams` for dynamic query
+  params. Zero inline JS in templates — all JS in `public/js/`. JS owns only
+  UI glue (DOM, delegation, fetch); URLs come from DOM attributes or server
+  JSON, never a JS global. Fetches expecting JSON must send
+  `Accept: application/json` (controllers use `respond_to`).
+- **Chrome is forensic-only**: ad-hoc UI inspection via headless Chrome + CDP
+  (binary: `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`;
+  never attach to the user's regular session — always a separate
+  `--user-data-dir`). Committed tests must stay headless and browser-free.
+- **State files before writing**: for non-trivial changes, name the affected
+  files and call path before coding; a human reviews for layer violations.
+- **Plan before build**: "make a plan" means a plan only — no code, no tests,
+  no edits — until explicit approval.
+- **Commit discipline**: never commit without review; group related changes;
+  message = reason first, then summary.
+- **Completion checklist**: route exercised, stash vars verified, new methods
   tested, no State internals accessed, transcript through `_log_event`,
-  `GAME_ARCHITECTURE.md` boundary tables updated for new/changed
-  responsibilities, tests pass reported.
-- **JavaScript: ES2015+**. `'use strict'` at file scope, no IIFE. `let`/`const`
-  only, never `var`. Arrow functions for anonymous callbacks.
-  `URLSearchParams` for dynamic query params, never string concatenation.
-- **Zero inline JS in templates**. All JS in external files under `public/js/`.
-  URLs come from DOM attributes (`data-*`, `form action`, `<a href>`) or server
-  JSON responses — never from a JS global like `_G`.
-- **JS owns only UI glue**: DOM manipulation, event delegation, fetch. The
-  backend owns all routing, game logic, and URL generation.
-- **Fetch JSON always needs `Accept: application/json`**: Controllers use
-  `respond_to(json => ...)` which checks the `Accept` header. Any `fetch()` that
-  expects JSON back must include `'Accept': 'application/json'` in its headers.
-  HTML fragment fetches do not need it.
+  `ARCHITECTURE.md` §3 boundary table updated for new/changed responsibilities,
+  tests pass reported.
 
 ---
 
@@ -200,25 +171,14 @@ $model->save_table;          # one write for all changes
 
 ## Module Boundaries
 
-Per-module boundary rules live in `GAME_ARCHITECTURE.md` §4 — the Module
-Boundary Table, plus the Base Model Constraints and Immutable Record Models
-subsections. The invariants that are mechanically checked live in
-`t/architecture.t`; `make verify` runs the structural gates. When a module
-gains, loses, or changes a responsibility, update §4 and run `/arch-review`.
+Per-module constraints live in `ARCHITECTURE.md` §3 (boundary table with
+enforcement markers, base model constraints, immutable records). The
+mechanically checked invariants live in `t/architecture.t`; `make verify`
+runs the structural gates. When a module gains, loses, or changes a
+responsibility, update §3 and run `/arch-review`.
 
-### Global config (`~/.config/opencode/`)
-
-The global config directory holds shared definitions that apply across
-projects (not just this one):
-
-| Directory | Purpose |
-|-----------|---------|
-| `agents/` | Custom subagent types (arch-reviewer, completion-checker, impl-reviewer) |
-| `commands/` | Slash commands (e.g. `/implement`, `/arch-review`) |
-| `skills/` | Automated workflows (perl-check, planning, implement, plan-analyze) |
-
-These match the same named directories under this project's `.opencode/`,
-where project-specific overrides live (agents, skills).
+Project-specific agent/skill overrides live in `.opencode/`; shared
+cross-project definitions in `~/.config/opencode/`.
 
 ---
 
@@ -226,7 +186,7 @@ where project-specific overrides live (agents, skills).
 
 | Concern | Authority |
 |---------|-----------|
-| Game design | `docs/` + `GAME_ARCHITECTURE.md` |
-| Codebase structure | `GAME_ARCHITECTURE.md` (directory layout) |
-| Module boundary rules | `GAME_ARCHITECTURE.md` §4 — see section above |
+| Game design & future states | `docs/` + `DECISIONS.md` |
+| Codebase structure & invariants | `ARCHITECTURE.md` |
+| Module boundary rules | `ARCHITECTURE.md` §3 + `t/architecture.t` |
 | Conventions & standards | This file |

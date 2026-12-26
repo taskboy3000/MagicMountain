@@ -16,7 +16,7 @@ has app => undef;
 #   Service::DailyMaintenance::run_day      → $season->save
 #
 # do not add persistence here: services compute, callers persist (see
-# GAME_ARCHITECTURE.md §4, Service::RandomEvents row).
+# ARCHITECTURE.md §3, Service::RandomEvents row).
 
 # Per-pool per-trigger probability that any event fires.
 # YAML weights control which event; this controls whether.

@@ -8,4 +8,5 @@ Submit merge requests — do not push directly to main.
 4. `make cover && make report` — 85%+ coverage required
 5. `make indent && make clean` — formatting before commit
 
-Read `AGENTS.md` for conventions and `GAME_ARCHITECTURE.md` for design.
+Read `AGENTS.md` for conventions, `ARCHITECTURE.md` for structure and
+invariants, and `DECISIONS.md` for design decisions.
