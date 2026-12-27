@@ -1,50 +1,20 @@
 use Modern::Perl;
 use Test::More;
 
-use Test::Mojo;
-use File::Temp qw(tempdir);
 use FindBin;
 use lib ("$FindBin::Bin/../lib", "$FindBin::Bin/lib");
-use TestEnv;
-
-use MagicMountain::Model::Account;
-use MagicMountain::Model::Character;
-use MagicMountain::Model::ShedItem;
-use MagicMountain::Model::Season;
+use TestWorld;
 
 sub setup {
-    my $dataDir = tempdir(CLEANUP => 1);
-    $ENV{MM_DATA_DIR} = $dataDir;
-    MagicMountain::Model::Season->new(file => "$dataDir/seasons.json")
-        ->create(id => 's1', label => 'Test', status => 'active', day => 1, length => 30)->save;
-
-    my $accts = MagicMountain::Model::Account->new(file => "$dataDir/accounts.json");
-    my $a = $accts->create(username => 'player');
-    $a->save;
-
-    my $chars = MagicMountain::Model::Character->new(file => "$dataDir/characters.json");
-    $chars->create(
-        name => 'player', account_id => $a->getCol('id'), season_id => 's1',
-        score => 0, scrap => 0, action_points => 15, action_points_max => 15,
-    )->save;
-
-    my $char = $chars->find(sub { 1 })->[0];
-    my $char_id = $char->getCol('id');
-
-    # Add a shed item so market begin works
-    my $shed = MagicMountain::Model::ShedItem->new(file => "$dataDir/shed.json");
-    $shed->create(
-        char_id => $char_id,
-        artifact_id => 'thermal_box_001',
-        original_value => 20, decayed_value => 20,
-        condition => 'fresh', days_in_shed => 0,
-        instability => 0, stage => 'stable', push_count => 0,
-        has_evolved => 0, behaviors => ['thermal'],
-        estimated_value_min => 16, estimated_value_max => 24,
-    )->save;
-
-    my $t = TestEnv->create_app;
-    $t->post_ok('/sessions', json => { displayName => 'player' })->status_is(200);
+    my ($t) = TestWorld->create(
+        char => { ap => 15, ap_max => 15 },
+        shed => [ {
+            artifact_id    => 'thermal_box_001',
+            original_value => 20, decayed_value => 20,
+            behaviors      => ['thermal'],
+            estimated_value_min => 16, estimated_value_max => 24,
+        } ],
+    );
     return $t;
 }
 
