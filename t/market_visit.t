@@ -428,34 +428,34 @@ subtest '_pick_reaction picks from yaml or returns undef' => sub {
     is($undef2, undef, 'unknown outcome returns undef');
 };
 
-subtest '_faction_by_id finds faction by id' => sub {
+subtest 'faction_by_id finds faction by id' => sub {
     my $content_file = _make_content_file();
     my $m            = _make_singleton($content_file);
 
-    my $f = $m->_faction_by_id('syndicate');
+    my $f = $m->rules->faction_by_id('syndicate');
     ok($f, 'syndicate faction found');
     is($f->{name}, 'The Syndicate', 'correct name');
 
-    my $nf = $m->_faction_by_id('nonexistent');
+    my $nf = $m->rules->faction_by_id('nonexistent');
     is($nf, undef, 'unknown faction returns undef');
 };
 
-subtest '_apply_loyalty_bonus applies 1.10x at 3+ sales' => sub {
+subtest 'loyalty_bonus applies 1.10x at 3+ sales' => sub {
     my $content_file = _make_content_file();
     my $m            = _make_singleton($content_file);
     my $char         = TestCharacter->new(skill_selling => 0);
     $char->setCol('faction_sales', { syndicate => 2 });
 
     # 2 sales → no bonus
-    my $r1 = $m->_apply_loyalty_bonus($char, 'syndicate', 100);
+    my $r1 = $m->rules->loyalty_bonus($char, 'syndicate', 100);
     is($r1, 100, 'no bonus at 2 sales');
 
     $char->setCol('faction_sales', { syndicate => 3 });
-    my $r2 = $m->_apply_loyalty_bonus($char, 'syndicate', 100);
+    my $r2 = $m->rules->loyalty_bonus($char, 'syndicate', 100);
     is($r2, 105, '1.05x bonus at 3 sales (int)');
 
     # Different faction with 1 sale → no bonus
-    my $r3 = $m->_apply_loyalty_bonus($char, 'faculty', 100);
+    my $r3 = $m->rules->loyalty_bonus($char, 'faculty', 100);
     is($r3, 100, 'no bonus for faction with <3 sales');
 };
 

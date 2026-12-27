@@ -19,12 +19,8 @@ my $D = {
 
 sub make_item {
     my ($class, %vals) = @_;
-    my $item = $class->new(file => '/dev/null');
-    $item->table->{x} = {};
-    for my $k (keys %vals) {
-        $item->setCol($k, $vals{$k});
-    }
-    return $item;
+    my $model = $class->new(file => '/dev/null');
+    return $model->create(%vals);
 }
 
 subtest '_item_view structure' => sub {

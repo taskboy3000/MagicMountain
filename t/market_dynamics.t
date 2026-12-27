@@ -266,7 +266,7 @@ subtest 'dynamic_multiplier returns base when no state entry' => sub {
     $season->setCol('faction_state', {});
     $season->save;
     my $m = fresh_market();
-    my $dyn = $m->_dynamic_multiplier($season, 'syndicate', ['thermal']);
+    my $dyn = $m->rules->dynamic_multiplier($season, 'syndicate', ['thermal']);
     # No state entry, no sales → returns base multiplier
     is($dyn, 1.1, 'no state entry returns base_multiplier');
 };
@@ -283,7 +283,7 @@ subtest 'multi-trait saturation averages across traits' => sub {
     };
     $season->save;
     my $m = fresh_market();
-    my $dyn = $m->_dynamic_multiplier($season, 'syndicate', ['thermal', 'power']);
+    my $dyn = $m->rules->dynamic_multiplier($season, 'syndicate', ['thermal', 'power']);
     my $expected = 1.1 * (1 - 0.40);
     is(sprintf('%.3f', $dyn), sprintf('%.3f', $expected),
         "multi-trait saturation: $dyn (expected $expected)");
