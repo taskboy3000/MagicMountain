@@ -44,6 +44,9 @@ use Modern::Perl;
 #                         (score 100, syndicate sales — makes the player
 #                         pressable-faction-eligible for /pvp)
 #   no_login    bool      skip the POST /sessions login (anonymous routes)
+#   no_season   bool      skip the season fixture (tests season auto-creation)
+#   no_char     bool      skip the character fixture (tests the fresh-
+#                         character / onboarding path; account-only world)
 #   bot_login   bool      log in with the X-Bot-Service-Token header
 #                         (character should be is_bot => 1)
 #   t2          bool      also build a second Test::Mojo against the same
@@ -104,26 +107,32 @@ sub create {
     $ENV{MM_DATA_DIR} = $data_dir;
 
     # ── Season ─────────────────────────────────────────────────────────
+    # no_season => 1 skips the season fixture (tests the season
+    # auto-creation path, e.g. game_web pioneer). The model handle is
+    # still created lazily so callers can boot against an empty dir.
     my $season_opts = $opts{season} // {};
     my $seasons = MagicMountain::Model::Season->new(file => "$data_dir/seasons.json");
-    my $season = $seasons->create(
-        id       => 's1',
-        label    => $season_opts->{label}  // 'Test',
-        status   => 'active',
-        day      => $season_opts->{day}    // 1,
-        length   => $season_opts->{length} // 30,
-        faction_state => $season_opts->{faction_state} // {
-            syndicate => {
-                # Nonzero so the day-1 climate has a dominant faction
-                # (a zero-influence world trips an uninitialized-leader
-                # warning in the crier path).
-                influence => 5, artifacts_received => 0,
-                intake_by_trait => {}, daily_intake => 0,
-                days_since_purchase => 0, name => 'The Syndicate',
+    my $season;
+    if (!$opts{no_season}) {
+        $season = $seasons->create(
+            id       => 's1',
+            label    => $season_opts->{label}  // 'Test',
+            status   => 'active',
+            day      => $season_opts->{day}    // 1,
+            length   => $season_opts->{length} // 30,
+            faction_state => $season_opts->{faction_state} // {
+                syndicate => {
+                    # Nonzero so the day-1 climate has a dominant faction
+                    # (a zero-influence world trips an uninitialized-leader
+                    # warning in the crier path).
+                    influence => 5, artifacts_received => 0,
+                    intake_by_trait => {}, daily_intake => 0,
+                    days_since_purchase => 0, name => 'The Syndicate',
+                },
             },
-        },
-    );
-    $season->save;
+        );
+        $season->save;
+    }
 
     # ── Account + character ────────────────────────────────────────────
     my $username = $opts{username} // 'player';
@@ -131,24 +140,29 @@ sub create {
     my $account = $accts->create(username => $username);
     $account->save;    # save BEFORE reading the generated id (AGENTS.md)
 
+    # no_char => 1 skips the character fixture (tests the fresh-character
+    # / onboarding path where the login flow mints the character).
     my $char_opts = $opts{char} // {};
     my $chars = MagicMountain::Model::Character->new(file => "$data_dir/characters.json");
-    my $ap = $char_opts->{ap} // 20;
-    my $character = $chars->create(
-        name              => $username,
-        account_id        => $account->getCol('id'),
-        season_id         => 's1',
-        score             => $char_opts->{score} // 0,
-        scrap             => $char_opts->{scrap} // 0,
-        action_points     => $ap,
-        action_points_max => $char_opts->{ap_max} // $ap,
-        is_bot            => $char_opts->{is_bot} // 0,
-        onboarding        => $char_opts->{onboarding} // 0,
-        %{ $char_opts->{cols} // {} },
-    );
-    $character->setCol('bot_profile_id', $char_opts->{bot_profile_id})
-        if defined $char_opts->{bot_profile_id};
-    $character->save;
+    my $character;
+    if (!$opts{no_char}) {
+        my $ap = $char_opts->{ap} // 20;
+        $character = $chars->create(
+            name              => $username,
+            account_id        => $account->getCol('id'),
+            season_id         => 's1',
+            score             => $char_opts->{score} // 0,
+            scrap             => $char_opts->{scrap} // 0,
+            action_points     => $ap,
+            action_points_max => $char_opts->{ap_max} // $ap,
+            is_bot            => $char_opts->{is_bot} // 0,
+            onboarding        => $char_opts->{onboarding} // 0,
+            %{ $char_opts->{cols} // {} },
+        );
+        $character->setCol('bot_profile_id', $char_opts->{bot_profile_id})
+            if defined $char_opts->{bot_profile_id};
+        $character->save;
+    }
 
     # ── Optional rivals (ranked above the player) ──────────────────────
     my @rivals;
@@ -171,19 +185,23 @@ sub create {
     }
 
     # ── Optional shed items ────────────────────────────────────────────
+    # Shed items hang off the character, so they require one (no_char
+    # worlds are account-only and carry no shed).
     my $shed = MagicMountain::Model::ShedItem->new(file => "$data_dir/shed.json");
     my @shed_items;
-    my @profiles;
-    push @profiles, { %DEFAULT_SHED_ITEM } for 1 .. ($opts{shed_items} // 0);
-    push @profiles, @{ $opts{shed} // [] };
-    for my $profile (@profiles) {
-        my $item = $shed->create(
-            char_id => $character->getCol('id'),
-            %DEFAULT_SHED_ITEM,
-            %$profile,
-        );
-        $item->save;
-        push @shed_items, $item;
+    if ($character) {
+        my @profiles;
+        push @profiles, { %DEFAULT_SHED_ITEM } for 1 .. ($opts{shed_items} // 0);
+        push @profiles, @{ $opts{shed} // [] };
+        for my $profile (@profiles) {
+            my $item = $shed->create(
+                char_id => $character->getCol('id'),
+                %DEFAULT_SHED_ITEM,
+                %$profile,
+            );
+            $item->save;
+            push @shed_items, $item;
+        }
     }
 
     # ── Boot the app against the seeded data dir ───────────────────────

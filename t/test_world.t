@@ -57,4 +57,17 @@ my ($t3, $w3) = TestWorld->create(username => 'anon', no_login => 1);
 is($w3->{csrf}, '', 'no csrf without login');
 $t3->get_ok('/game' => { Accept => 'application/json' })->status_is(401);
 
+# no_char world (account-only; the login flow mints the fresh character).
+my ($t4, $w4) = TestWorld->create(username => 'fresh', no_char => 1);
+is($w4->{char}, undef, 'no_char seeds no character');
+ok($w4->{account}, 'account still seeded');
+ok($w4->{csrf}, 'login succeeded (fresh character minted by the flow)');
+
+# no_season world (account-only, matching the season auto-creation use
+# case — a character pre-seeded against a missing season would dangle).
+my ($t5, $w5) = TestWorld->create(username => 'noseason', no_season => 1, no_char => 1);
+is($w5->{season}, undef, 'no_season seeds no season');
+$t5->get_ok('/game' => { Accept => 'application/json' })->status_is(200);
+is($t5->tx->res->json->{season}{label}, 'Season 1', 'season auto-created on first load');
+
 done_testing;
