@@ -107,12 +107,9 @@ my %internals_exceptions = (
     't/activity_prospecting.t' => { privates => 17 },
     # _pick_reaction (no public seam yet) via Activity::MarketVisit.
     't/market_visit.t' => { privates => 3 },
-    # _rollover probes on DailyMaintenance.
-    't/bot_window_fence.t' => { privates => 2 },
-    't/maintenance.t' => { privates => 1 },
-    # _saveTable batch-write calls; public save_table exists.
-    't/bot_routine.t' => { privates => 1 },
-    't/service_pvp.t' => { privates => 2 },
+    # (bot_window_fence.t, maintenance.t _rollover probes and the
+    # bot_routine.t / service_pvp.t _saveTable probes migrated to public
+    # force_close_window / save_table on 2026-12-27 — pins removed.)
     # Model-layer tests exercise the model's own internals (the lib/
     # gate above exempts MagicMountain/Model.pm for the same reason).
     't/model.t' => { privates => 1, tables => 16 },

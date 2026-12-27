@@ -137,7 +137,7 @@ subtest 'mark_bot_window_open records opened_at and rollover resets it' => sub {
     $maint->mark_bot_window_open;
     ok $maint->bot_window_open, 'window open after mark';
     is $maint->bot_window_opened_at, $today_noon, 'opened_at recorded from clock';
-    $maint->_rollover;
+    $maint->force_close_window('test rollover');
     ok !$maint->bot_window_open,           'window closed by rollover';
     is $maint->bot_window_opened_at, 0,    'opened_at reset by rollover';
 };

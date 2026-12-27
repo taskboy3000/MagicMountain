@@ -144,8 +144,8 @@ subtest 'bot session acts inside its window' => sub {
 };
 
 subtest 'stale bot session rejected after the window rolls over (P1.3)' => sub {
-    # Production close path: rollover resets the epoch.
-    $maint->_rollover;
+    # Production close path (watchdog force-close): rollover resets the epoch.
+    $maint->force_close_window('test: window rollover');
     is $maint->bot_window_opened_at, 0, 'epoch cleared by rollover';
 
     # Same session cookie, new request: the tagged epoch no longer matches.
@@ -167,7 +167,7 @@ subtest 'human writes unaffected by the bot fence' => sub {
     is human_write($csrf), 200, 'human toggle accepted, no window';
     $maint->mark_bot_window_open;
     is human_write($csrf), 200, 'human toggle accepted during a bot window';
-    $maint->_rollover;
+    $maint->force_close_window('cleanup');
 };
 
 done_testing;

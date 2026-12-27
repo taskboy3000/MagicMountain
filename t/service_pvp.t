@@ -194,7 +194,7 @@ subtest 'happy path: corner_market' => sub {
     is($rows->[0]->getCol('attacker_consumed'), 0, 'attacker_consumed=0');
     # Clean up
     $pressures->delete($rows->[0]->getCol('id'));
-    $pressures->_saveTable;
+    $pressures->save_table;
 };
 
 subtest 'happy path: spoil_lead sets attacker_consumed=1' => sub {
@@ -220,7 +220,7 @@ subtest 'happy path: spoil_lead sets attacker_consumed=1' => sub {
     $attacker->save;
     # Clean up
     $pressures->delete($rows->[0]->getCol('id'));
-    $pressures->_saveTable;
+    $pressures->save_table;
 };
 
 subtest 'consume_target_effects returns correct effect' => sub {

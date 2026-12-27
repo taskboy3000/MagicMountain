@@ -222,7 +222,7 @@ subtest 'Bot stand_pat on counter_offer rejection' => sub {
         $char->setCol('action_points', 50);
         $char->setCol('skill_selling', 1);
         $char->save;
-        $t->app->characters->_saveTable;
+        $t->app->characters->save_table;
 
         $t->app->shed->load;
         my $item = $t->app->shed->create(
