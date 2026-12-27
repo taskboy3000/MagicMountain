@@ -3,16 +3,9 @@ use Test::More;
 
 use FindBin;
 use lib ("$FindBin::Bin/../lib", "$FindBin::Bin/lib");
-use TestEnv;
+use TestWorld;
 
-use Test::Mojo;
-use File::Temp qw(tempdir);
 use Mojo::JSON qw(encode_json decode_json);
-
-use MagicMountain::Model::Account;
-use MagicMountain::Model::Character;
-use MagicMountain::Model::ShedItem;
-use MagicMountain::Model::Season;
 
 # ── The _self.actions contract (plan_test_bed_confidence.md item 2.1) ──
 #
@@ -131,68 +124,18 @@ sub _assert_actions_shape {
 }
 
 # ── World setup ────────────────────────────────────────────────────────
-# Model-based fixture in a tempdir (AGENTS.md test conventions). Returns
-# ($t, \%world); \%world carries model handles for preconditions.
+# Model-based fixture in a tempdir via the shared TestWorld builder
+# (AGENTS.md test conventions). Returns ($t, \%world); \%world carries
+# model handles for preconditions.
 sub setup_world {
     my (%opts) = @_;
-
-    my $dataDir = tempdir(CLEANUP => 1);
-    $ENV{MM_DATA_DIR} = $dataDir;
-
-    MagicMountain::Model::Season->new(file => "$dataDir/seasons.json")
-        ->create(id => 's1', label => 'Test', status => 'active', day => 1, length => 30)->save;
-
-    my $accts = MagicMountain::Model::Account->new(file => "$dataDir/accounts.json");
-    my $acct  = $accts->create(username => $opts{username} // 'player');
-    $acct->save;
-
-    my $chars = MagicMountain::Model::Character->new(file => "$dataDir/characters.json");
-    my $char  = $chars->create(
-        name              => $opts{username} // 'player',
-        account_id        => $acct->getCol('id'),
-        season_id         => 's1',
-        score             => $opts{score}   // 0,
-        scrap             => $opts{scrap}   // 0,
-        action_points     => 20,
-        action_points_max => 20,
-        onboarding        => 15,    # all nav tabs visible
+    my ($t, $world) = TestWorld->create(
+        username   => $opts{username} // 'player',
+        char       => { onboarding => 15 },    # all nav tabs visible
+        shed_items => 1,
+        ($opts{rival} ? (rival => $opts{rival}) : ()),
     );
-    $char->save;
-
-    my $shed = MagicMountain::Model::ShedItem->new(file => "$dataDir/shed.json");
-    $shed->create(
-        char_id => $char->getCol('id'), artifact_id => 'test_cog',
-        original_value => 10, decayed_value => 10,
-        condition      => 'fresh', days_in_shed => 0,
-        instability    => 0, stage => 'stable', push_count => 0,
-        has_evolved    => 0, behaviors => ['thermal'],
-        estimated_value_min => 8, estimated_value_max => 12,
-    )->save;
-
-    # Rival ranked above the player with a syndicate lead — makes the
-    # player pressable-faction-eligible and gives /pvp non-empty actions.
-    if ($opts{rival}) {
-        my $r_acct = $accts->create(username => 'rival');
-        $r_acct->save;
-        my $r_char = $chars->create(
-            name          => 'rival',
-            account_id    => $r_acct->getCol('id'),
-            season_id     => 's1',
-            score         => 100,
-            scrap         => 0,
-            faction_sales => { syndicate => 1 },
-        );
-        $r_char->save;
-    }
-
-    my $t = TestEnv->create_app;
-    $t->post_ok('/sessions', json => { displayName => $opts{username} // 'player' })->status_is(200);
-
-    return ($t, {
-        chars => $chars,
-        char  => $char,
-        shed  => $shed,
-    });
+    return ($t, $world);
 }
 
 sub _char_row {
