@@ -1,15 +1,9 @@
 use Modern::Perl;
 use Test::More;
-use Test::Mojo;
-use File::Temp qw(tempdir);
+
 use FindBin;
 use lib ("$FindBin::Bin/../lib", "$FindBin::Bin/lib");
-use TestEnv;
-
-use MagicMountain::Model::Account;
-use MagicMountain::Model::Character;
-use MagicMountain::Model::Season;
-use MagicMountain::Model::ShedItem;
+use TestWorld;
 
 # P2.5 regression gate: the broker template renders a finished view
 # model handed to it by the pawn activity. No app access, no rand(),
@@ -18,47 +12,25 @@ use MagicMountain::Model::ShedItem;
 
 sub _setup {
     my %opts = @_;
-    my $dataDir = tempdir(CLEANUP => 1);
-    $ENV{MM_DATA_DIR} = $dataDir;
-
-    MagicMountain::Model::Season->new(file => "$dataDir/seasons.json")
-        ->create(
-        id => 's1', label => 'Test', status => 'active', day => 1, length => 30,
-        faction_climate => { banned_traits => $opts{banned_traits} // ['restricted'] },
-        )->save;
-
-    my $accts = MagicMountain::Model::Account->new(file => "$dataDir/accounts.json");
-    my $a = $accts->create(username => $opts{username} // 'broker-test');
-    $a->save;
-
-    my $chars = MagicMountain::Model::Character->new(file => "$dataDir/characters.json");
-    $chars->create(
-        name => $opts{username} // 'broker-test',
-        account_id => $a->getCol('id'), season_id => 's1',
-        score => 0, scrap => 0,
-        action_points => $opts{ap} // 15,
-        action_points_max => $opts{ap_max} // 15,
-        current_view => 'pawn',
-    )->save;
-
-    if ($opts{shed_items}) {
-        my ($char) = @{ $chars->find(sub { 1 }) };
-        my $shed = MagicMountain::Model::ShedItem->new(file => "$dataDir/shed.json");
-        for my $i (1 .. $opts{shed_items}) {
-            $shed->create(
-                char_id => $char->getCol('id'), artifact_id => "restricted_$i",
-                original_value => 10, decayed_value => 10,
-                condition => 'fresh', days_in_shed => 0,
-                instability => 0, stage => 'stable', push_count => 0,
-                has_evolved => 0, behaviors => ['restricted'],
-                estimated_value_min => 8, estimated_value_max => 12,
-            )->save;
-        }
+    my @shed;
+    for my $i (1 .. ($opts{shed_items} // 0)) {
+        push @shed, {
+            artifact_id         => "restricted_$i",
+            original_value      => 10, decayed_value => 10,
+            behaviors           => ['restricted'],
+            estimated_value_min => 8,  estimated_value_max => 12,
+        };
     }
-
-    my $t = TestEnv->create_app;
-    $t->app->log->level('fatal');
-    $t->post_ok('/sessions', json => { displayName => $opts{username} // 'broker-test' })->status_is(200);
+    my ($t) = TestWorld->create(
+        username => $opts{username} // 'broker-test',
+        season   => { faction_climate => { banned_traits => $opts{banned_traits} // ['restricted'] } },
+        char     => {
+            ap     => $opts{ap} // 15,
+            ap_max => $opts{ap_max} // 15,
+            cols   => { current_view => 'pawn' },
+        },
+        shed     => \@shed,
+    );
     return $t;
 }
 
