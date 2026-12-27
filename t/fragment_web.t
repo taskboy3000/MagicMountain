@@ -1,80 +1,38 @@
 use Modern::Perl;
 use Test::More;
 
-use Test::Mojo;
-use File::Temp qw(tempdir);
 use FindBin;
 use lib ("$FindBin::Bin/../lib", "$FindBin::Bin/lib");
-use TestEnv;
+use TestWorld;
 
-use MagicMountain::Model::Account;
-use MagicMountain::Model::Character;
-use MagicMountain::Model::ShedItem;
-use MagicMountain::Model::Season;
-
+# Standard fixture: player with one test_artifact_001 shed item.
 sub setup {
-    my $dataDir = tempdir(CLEANUP => 1);
-    $ENV{MM_DATA_DIR} = $dataDir;
-
-    MagicMountain::Model::Season->new(file => "$dataDir/seasons.json")
-        ->create(id => 's1', label => 'Test', status => 'active', day => 1, length => 30)->save;
-
-    my $accts = MagicMountain::Model::Account->new(file => "$dataDir/accounts.json");
-    my $a = $accts->create(username => 'player');
-    $a->save;
-
-    my $t = TestEnv->create_app;
-
-    # Use the app's model instances to avoid mtime cache collisions (Model.pm
-    # keys its load cache by hashref memory address, which can collide when
-    # local model instances go out of scope and Perl reuses the address).
-    $t->app->characters->create(
-        name => 'player', account_id => $a->getCol('id'), season_id => 's1',
-        score => 0, scrap => 0, action_points => 15, action_points_max => 15,
-    )->save;
-
-    my $char_id = $t->app->characters->find(sub { 1 })->[0]->getCol('id');
-
-    $t->app->shed->create(
-        char_id => $char_id,
-        artifact_id => 'test_artifact_001',
-        original_value => 20, decayed_value => 20,
-        condition => 'fresh', days_in_shed => 0,
-        instability => 0, stage => 'stable', push_count => 0,
-        has_evolved => 0, behaviors => ['thermal'],
-        estimated_value_min => 16, estimated_value_max => 24,
-    )->save;
-
-    $t->post_ok('/sessions', json => { displayName => 'player' })->status_is(200);
+    my ($t) = TestWorld->create(
+        char => { ap => 15, ap_max => 15 },
+        shed => [ {
+            artifact_id => 'test_artifact_001',
+            original_value => 20, decayed_value => 20,
+            estimated_value_min => 16, estimated_value_max => 24,
+        } ],
+    );
     return $t;
 }
 
+# A world with a full five-faction influence spread (mountain dominance
+# chart needs more than the default single faction).
 sub setup_with_dominance {
-    my $dataDir = tempdir(CLEANUP => 1);
-    $ENV{MM_DATA_DIR} = $dataDir;
-
-    my $season = MagicMountain::Model::Season->new(file => "$dataDir/seasons.json")
-        ->create(id => 's1', label => 'Test', status => 'active', day => 1, length => 30);
-    $season->setCol('faction_state', {
-        syndicate      => { influence => 50 },
-        purifiers      => { influence => 30 },
-        faculty        => { influence => 20 },
-        libremount     => { influence => 10 },
-        revelationists => { influence =>  5 },
-    });
-    $season->save;
-
-    my $accts = MagicMountain::Model::Account->new(file => "$dataDir/accounts.json");
-    my $a = $accts->create(username => 'player');
-    $a->save;
-
-    my $t = TestEnv->create_app;
-    $t->app->characters->create(
-        name => 'player', account_id => $a->getCol('id'), season_id => 's1',
-        score => 0, scrap => 0, action_points => 15, action_points_max => 15,
-    )->save;
-
-    $t->post_ok('/sessions', json => { displayName => 'player' })->status_is(200);
+    my ($t) = TestWorld->create(
+        char   => { ap => 15, ap_max => 15 },
+        season => {
+            faction_state => {
+                syndicate      => { influence => 50 },
+                purifiers      => { influence => 30 },
+                faculty        => { influence => 20 },
+                libremount     => { influence => 10 },
+                revelationists => { influence =>  5 },
+            },
+        },
+    );
     return $t;
 }
 
@@ -91,18 +49,7 @@ subtest 'player fragment returns status panel' => sub {
 };
 
 subtest 'player fragment returns 204 when no character' => sub {
-    my $dataDir = tempdir(CLEANUP => 1);
-    $ENV{MM_DATA_DIR} = $dataDir;
-
-    MagicMountain::Model::Season->new(file => "$dataDir/seasons.json")
-        ->create(id => 's1', label => 'Test', status => 'active', day => 1, length => 30)->save;
-
-    my $accts = MagicMountain::Model::Account->new(file => "$dataDir/accounts.json");
-    my $a = $accts->create(username => 'lonely');
-    $a->save;
-
-    my $t = TestEnv->create_app;
-    $t->post_ok('/sessions', json => { displayName => 'lonely' })->status_is(200);
+    my ($t) = TestWorld->create(username => 'lonely', no_char => 1);
     $t->get_ok('/player?_format=fragment')->status_is(204);
 };
 
