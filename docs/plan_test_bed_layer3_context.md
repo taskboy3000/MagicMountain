@@ -17,9 +17,11 @@ plan work.
 **Status:** Layer 1 and all of Layer 2 are done and committed:
 2.1 `c7b2a86` (`t/contract_actions.t`), 2.3 `7dae6a3`
 (`t/gameplay_invariants.t`), 2.2 + 2.4 `c23a8a2`
-(`t/contract_response_shape.t`, `t/sim_parity.t`). Next per the plan's
-sequencing: **Layer 3, 3.1 first** (TestWorld builder — makes every
-subsequent test edit cheaper), then 3.3 → 3.2 → 3.4. Five findings are
+(`t/contract_response_shape.t`, `t/sim_parity.t`). Layer 3: **3.1 done
+2026-12-27** (TestWorld builder, 25 files migrated, season_end_web.t
+deleted, suite green 86 files / 1,283 tests — see the 3.1 section below).
+Next per the plan's sequencing: **3.3** (ban internals in `t/`), then
+3.2 → 3.4. Five findings are
 filed as F1–F5 in the plan file's follow-up sections; all need user
 decisions before any doc/code rewrite (pattern: tests pin real behavior;
 rewrites become separate changes needing `/arch-review`):
@@ -83,7 +85,7 @@ rewrites become separate changes needing `/arch-review`):
 
 ## Code seams Layer 3 targets (verified counts at HEAD `bd935c6`)
 
-### 3.1 TestWorld shared fixture builder — IN PROGRESS (23 files migrated)
+### 3.1 TestWorld shared fixture builder — DONE (2026-12-27)
 
 **The builder exists:** `t/lib/TestWorld.pm` (sibling of TestEnv; pulls in
 TestEnv, so migrated files can drop direct `use TestEnv`/`use Test::Mojo`/
@@ -112,7 +114,8 @@ market_show_web, reference_web, stand_pat_web, leaderboard, faction_stars,
 player_web, prospecting_web, shed_web, skills_web, advisories_suggestion,
 pawn_broker_view, result_web, market_visit_web, season_recap,
 pawn_ap_exhaustion, pawn_controller. Full suite green after migration:
-**87 files / 1,285 tests** (~176 s this run; host timing varies).
+**87 files / 1,285 tests** (~176 s this run; host timing varies); after the
+season_end_web.t deletion below: **86 files / 1,283 tests**.
 
 **Gotchas learned during migration:**
 
@@ -139,25 +142,24 @@ pawn_ap_exhaustion, pawn_controller. Full suite green after migration:
 - Mutating `$w->{char}` (the pre-boot row copy) after boot works for seeding
   `pending_activity_id`/`result` (matches old test behavior).
 
-**Remaining to meet done-when** ("no web test hand-rolls app/account/
-character/season setup") — all three need a user decision:
+**Scope decisions (user, 2026-12-27) — 3.1 closed:**
 
-- `t/season_end_web.t` — **placeholder**: its only test subtest
-  ('end season via web') is commented out because the web season/end route
-  is CLI-only, so the file hand-rolls a world (season day 15, `MM_SKIP_
-  SEASON_CHECK`, a character whose `account_id` is the literal 'a1') for a
-  test that asserts nothing. Options: delete it, revive the commented test
-  against TestWorld, or leave it. Don't migrate blindly.
-- `t/ap_ownership.t` — 12 subtests, 297 lines; mixes the transient
-  `TestCharacter` stub (`t/lib/TestCharacter.pm`, in-memory, no persistence)
-  with hand-rolled Account/Character/Season/ShedItem models. **Decision:**
-  does the `TestCharacter` stub count as "hand-rolled setup", or is it an
-  acceptable unit-test seam?
-- **Scope question:** `session.t`, `session_cap.t`, `session_fragment.t`,
-  `pvp_web.t`, `init.t`, `skill_training.t`, `create_season.t` boot an app
-  but do NOT seed the full account/character/season fixture (they test
-  anonymous/session/season-auto-creation paths). Confirm whether the
-  done-when covers them or only the full-fixture web tests.
+- `t/season_end_web.t` — **deleted**. It was a placeholder: the only test
+  subtest ('end season via web') was commented out because the web
+  season/end route is CLI-only, so the file hand-rolled a world for a test
+  that asserted nothing. The CLI path is covered by `t/end_season.t`
+  (`$app->commands->run('end_season')`).
+- `t/ap_ownership.t` — **left as-is**. Its `TestCharacter` stub
+  (`t/lib/TestCharacter.pm`, in-memory, no persistence) is an accepted
+  unit-test seam, not hand-rolled app/account/character/season setup.
+- Session/auth files (`session.t`, `session_cap.t`, `session_fragment.t`,
+  `pvp_web.t`, `init.t`, `skill_training.t`, `create_season.t`) — **out of
+  scope**. They test anonymous/session/season-auto-creation paths, not the
+  full-fixture setup the done-when targets.
+
+Done-when met: no web test hand-rolls app/account/character/season setup.
+Next per the plan's sequencing: **3.3** (ban internals in `t/`, extend
+`t/architecture.t`), then 3.2, then 3.4.
 
 Constraints (still apply to any further migration):
 
@@ -175,10 +177,11 @@ Constraints (still apply to any further migration):
 Plan targets (file lists re-verified at HEAD `bd935c6`; the plan's counts
 were from the planning phase — re-triage before merging):
 
-- **Season lifecycle (7 files → 2–3):** `create_season.t`, `end_season.t`,
-  `season_end_web.t`, `season_lifecycle.t`, `season_numbering.t`,
-  `season_recap.t`, `startup_catchup_helpers.t` (also
-  `service_season_recap.t` for the recap half).
+- **Season lifecycle (6 files → 2–3):** `create_season.t`, `end_season.t`,
+  `season_lifecycle.t`, `season_numbering.t`, `season_recap.t`,
+  `startup_catchup_helpers.t` (also
+  `service_season_recap.t` for the recap half). (`season_end_web.t` was
+  deleted in the 3.1 close-out.)
 - **Market visit (5 → 2–3):** `market_visit.t`, `market_visit_web.t`,
   `market_show_web.t`, `market_dynamics.t`, `stand_pat_web.t`.
 - **Sessions/auth (plan said 5; on disk: 3):** `session.t`, `session_cap.t`,
@@ -205,8 +208,9 @@ Current counts (`grep -c` over `t/*.t t/lib/*.pm`):
 - **`->table` accesses: 33 sites**, but most are legitimate: `model.t` 16
   and `model_save_table_edit.t` 5 test the model layer itself (the batch
   pattern), `architecture.t` 6 is the gate. Real hygiene targets in
-  behavior tests: `service_pvp.t` 2, `shed.t` 1, `season_end_web.t` 1,
-  `end_season.t` 1, `decay.t` 1.
+  behavior tests: `service_pvp.t` 2, `shed.t` 1, `end_season.t` 1,
+  `decay.t` 1. (`season_end_web.t`'s site went away with the file —
+  deleted in the 3.1 close-out.)
 
 `t/architecture.t` currently gates **lib/** only (Activity→transcript,
 Controller→`->row`, template mutations, table-mutation/`_saveTable`
@@ -291,24 +295,23 @@ From `t/gameplay_invariants.t` / `t/contract_actions.t` /
 
 ## Resume checklist for the next session
 
-1. `git log --oneline -5` — confirm HEAD is at or past the season_recap
-   migration (`7dc700e`); `git status` clean (scratch untracked is fine).
+1. `git log --oneline -5` — confirm HEAD is at or past the 3.1 close-out
+   (deleted `t/season_end_web.t` + plan/context doc updates); `git status`
+   clean (scratch untracked is fine).
 2. Read `docs/plan_test_bed_confidence.md` (Layer 3 = items 3.1–3.4;
-   sequencing 3.1 → 3.3 → 3.2 → 3.4; F1–F5 follow-ups listed under their
-   layers) and the **3.1 section above** (builder options, migration
-   gotchas, remaining stragglers).
+   sequencing 3.3 → 3.2 → 3.4 — 3.1 is done; F1–F5 follow-ups listed
+   under their layers) and the **3.1 section above** (builder options and
+   migration gotchas — still the reference for any new test fixtures).
 3. Re-run `MOJO_MODE=test prove -l t` to confirm the suite is green before
-   adding to it (baseline: **87 files / 1,285 tests**).
-4. **Close out 3.1** (builder landed; 25 files migrated, suite green):
-   three decision points remain, all listed in the 3.1 section —
-   `season_end_web.t` (placeholder, its test is commented out),
-   `ap_ownership.t` (TestCharacter stub), and the session/auth scope
-   question. Surface them for a user decision; don't silently expand scope
-   or migrate the placeholder blindly. Then 3.1's done-when is met.
-5. Then **3.3** (ban internals from `t/`, extend `t/architecture.t`),
-   **3.2** (merge clusters — cheap now that 3.1 landed), **3.4** (mutation
-   gates). F1–F5 need user decisions before doc/code rewrites — surface
-   them, don't silently fix.
+   adding to it (baseline: **86 files / 1,283 tests** after the
+   season_end_web.t deletion).
+4. **3.1 is closed** (builder landed, 25 files migrated, scope decisions
+   recorded in the 3.1 section). Start **3.3** (ban internals from `t/`,
+   extend `t/architecture.t`) — the counts and migration rule are in the
+   3.3 section above.
+5. Then **3.2** (merge clusters — cheap now that 3.1 landed), **3.4**
+   (mutation gates). F1–F5 need user decisions before doc/code rewrites —
+   surface them, don't silently fix.
 6. After each item: `make verify` + affected tests; `make ci-check` before
    push; commit reason-first. Mark the plan item landed (as done for all of
    Layer 2). Delete `docs/plan_*.md` only when ALL of Layer 3 + follow-ups
