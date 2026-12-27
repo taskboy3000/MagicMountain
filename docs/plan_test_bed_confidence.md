@@ -1,7 +1,9 @@
 # Plan — Test-Bed Confidence for Gameplay Changes
 
 **Status:** approved direction 2026-12-26; Layer 1, and Layer 2 (2.1
-`c7b2a86`, 2.3 `7dae6a3`, 2.2 + 2.4 `c23a8a2`) done; Layer 3 pending.
+`c7b2a86`, 2.3 `7dae6a3`, 2.2 + 2.4 `c23a8a2`) done; Layer 3 in progress —
+3.1 TestWorld builder landed, 23 web-test files migrated, suite green
+(87 files / 1,285 tests); 3.1 done-when pending four stragglers (see 3.1).
 **Goal:** make gameplay adjustments (D1 push-loop tension, D2 negotiation
 reachability, future balance work) safe: a fast test bed, contract coverage
 on the interfaces gameplay changes touch, and a suite that survives refactors.
@@ -208,11 +210,33 @@ separate change needing `/arch-review` (same pattern as F1).
 
 ## Layer 3 — Suite speed & hygiene (enables confidence)
 
-- [ ] **3.1 — P4.1 `TestWorld` shared fixture builder.** One builder
+- [~] **3.1 — P4.1 `TestWorld` shared fixture builder.** One builder
   (app + account + character + season) replacing the tempdir/login
   boilerplate in 15+ web tests. 71/76 files boot a full app in a tempdir;
   per-file fixed cost dominates runtime. Speed win + maintenance win.
   *Done when:* no web test hand-rolls app/account/character/season setup.
+  *In progress 2026-12-26:* builder landed (`t/lib/TestWorld.pm` +
+  `t/test_world.t` regression test, 34 assertions). Options: `username,
+  season` (any columns merged over defaults), `char` (score/scrap/ap/
+  ap_max/onboarding/is_bot/bot_profile_id/`cols`), `shed_items`/`shed`,
+  `rival`, `no_login`, `no_season`, `no_char`, `bot_login`, `t2`; plus
+  `TestWorld->mojo_on($app)` for a second agent. 23 web-test files
+  migrated: sim_parity, gameplay_invariants, contract_response_shape,
+  contract_actions, game_web, home_web, nav_web, fragment_web,
+  controller_web, market_show_web, reference_web, stand_pat_web,
+  leaderboard, faction_stars, player_web, prospecting_web, shed_web,
+  skills_web, advisories_suggestion, pawn_broker_view, result_web,
+  market_visit_web, season_recap. Full suite green after migration: 87
+  files / 1,285 tests. **Remaining to meet done-when:** four web tests
+  still hand-roll the full setup — `pawn_ap_exhaustion.t`,
+  `pawn_controller.t`, `season_end_web.t` (flat scripts; migrate to
+  TestWorld + post-boot activity/season seeding), and `ap_ownership.t`
+  (12 subtests; mixes the transient `TestCharacter` stub with hand-rolled
+  models — needs a decision on whether the stub counts as "hand-rolled
+  setup"). Session/auth files (`session*.t`, `pvp_web.t`, `init.t`,
+  `skill_training.t`, `create_season.t`) boot an app but don't seed the
+  full account/character/season fixture; confirm whether they fall in
+  scope.
 - [ ] **3.2 — P4.2 merge redundancy clusters.** Season lifecycle 7 files →
   2–3; market visit 5 → 2–3; sessions/auth 5 + boilerplate → 2–3;
   shed/decay 4 → 2; bot maintenance/rollover 5 → 2. Fewer files, same

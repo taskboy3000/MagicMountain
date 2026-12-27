@@ -83,38 +83,95 @@ rewrites become separate changes needing `/arch-review`):
 
 ## Code seams Layer 3 targets (verified counts at HEAD `bd935c6`)
 
-### 3.1 TestWorld shared fixture builder — NEXT
+### 3.1 TestWorld shared fixture builder — IN PROGRESS (23 files migrated)
 
-The seam is `t/lib/TestEnv.pm`: `create_app` (46 lines, whole file) plus
-the import-time `MM_DATA_DIR` tempdir. Everything else is hand-rolled per
-file. Current boilerplate counts (`grep -l` over `t/*.t`):
+**The builder exists:** `t/lib/TestWorld.pm` (sibling of TestEnv; pulls in
+TestEnv, so migrated files can drop direct `use TestEnv`/`use Test::Mojo`/
+`use File::Temp`/model imports). Regression test: `t/test_world.t` (34
+assertions). `TestWorld->create(%opts)` returns `($t, $world)` with keys
+`data_dir, csrf, chars, char, account, season, shed` (+`rivals`, +`t2`).
 
-| Pattern | Files |
-|---------|-------|
-| `use TestEnv` | 83 of 86 |
-| `tempdir` | 66 |
-| `Model::Season->new` (season fixture) | 45 |
-| `Model::Character->new` (char fixture) | 36 |
-| `Model::Account->new` (account fixture) | 34 |
-| POST `/sessions` for login | 31 |
+Options: `username` (account AND char name, default 'player'), `season`
+(hashref merged OVER defaults — any column: day/length/label/faction_state/
+faction_climate/crier_message/status/id), `char` ({score, scrap, ap, ap_max,
+onboarding, is_bot, bot_profile_id, `cols` => {extra columns}}),
+`shed_items` (N default-profile items), `shed` (arrayref of column
+hashrefs merged over the default profile), `rival` (N ranked-above
+characters), `no_login`, `no_season`, `no_char`, `bot_login`, `t2` (second
+Test::Mojo). `TestWorld->mojo_on($app)` builds a second agent (fresh cookie
+jar + the Accept hook) against an existing app — local `_mojo_on` wrappers
+should delegate to it.
 
-A builder (app + account + character + season, optionally shed items and
-login) replaces the tempdir/login/fixture boilerplate. Constraints:
+Defaults: AP 20/20, onboarding 0, day 1, length 30, season id 's1',
+syndicate influence 5, default shed profile `thermal_box_001` value 20
+estimates 16–24 behaviors ['thermal'].
+
+**Migrated (23):** sim_parity, gameplay_invariants, contract_response_shape,
+contract_actions, game_web, home_web, nav_web, fragment_web, controller_web,
+market_show_web, reference_web, stand_pat_web, leaderboard, faction_stars,
+player_web, prospecting_web, shed_web, skills_web, advisories_suggestion,
+pawn_broker_view, result_web, market_visit_web, season_recap. Full suite
+green after migration: **87 files / 1,285 tests** (~189 s this run; host
+timing varies).
+
+**Gotchas learned during migration:**
+
+- **`TestWorld->create` returns a LIST — always use list assignment.**
+  `my $t = TestWorld->create(...)` binds the LAST value (`$world`, an
+  unblessed hashref), not `$t`. Use `my ($t) = ...` or `my ($t, $w) = ...`.
+  (Cost one debug cycle in result_web.t: `$t->app` died with "unblessed
+  reference".)
+- **The builder's character is hardcoded to `season_id => 's1'`.** Tests
+  that override the season `id` (e.g. season_recap's s_other/s_big/s_leg)
+  must use `no_char`, or the character dangles against a missing season.
+- **Post-boot mutation is fine and often preferred** for state that depends
+  on runtime values (market customer `desired_behaviors`, `pending_activity_
+  id`, budget) or that needs the account id first (SeasonRecord `player_id`).
+  Use `$t->app->{model}` handles (characters/shed/market/activities/
+  season_records/disposition) — see market_visit_web.t, season_recap.t,
+  pawn_broker_view.t::_start_pawn_session.
+- **Seeding climate/behaviors at build time beats post-boot surgery** where
+  possible (the `season` option takes `faction_climate`; `shed` takes
+  behaviors) — shed_web.t, advisories_suggestion.t, home_web.t do this.
+- **`no_login` worlds** skip the builder's POST /sessions (no stray login
+  assertions in the test output) — season_recap.t's main world logs in
+  inside its 'first visit' subtest instead.
+- Mutating `$w->{char}` (the pre-boot row copy) after boot works for seeding
+  `pending_activity_id`/`result` (matches old test behavior).
+
+**Remaining to meet done-when** ("no web test hand-rolls app/account/
+character/season setup"):
+
+- `t/pawn_ap_exhaustion.t` — flat script; full setup + a pending pawn
+  Activity. Migrate: TestWorld (banned-trait climate, ap 0, current_view
+  pawn, restricted shed item) + post-boot activity seeding via
+  `$t->app->activities`.
+- `t/pawn_controller.t` — flat script + 1 subtest; unauthenticated test at
+  top, then full setup. Same shape as pawn_ap_exhaustion.
+- `t/season_end_web.t` — flat script; sets `MM_SKIP_SEASON_CHECK`, season
+  day 15. Migrate via the `season` option (day/status) + the env var.
+- `t/ap_ownership.t` — 12 subtests, 297 lines; mixes the transient
+  `TestCharacter` stub (`t/lib/TestCharacter.pm`, in-memory, no persistence)
+  with hand-rolled Account/Character/Season/ShedItem models. **Needs a user
+  decision:** does the `TestCharacter` stub count as "hand-rolled setup", or
+  is it an acceptable unit-test seam? Decide before migrating.
+- **Scope question for the user:** `session.t`, `session_cap.t`,
+  `session_fragment.t`, `pvp_web.t`, `init.t`, `skill_training.t`,
+  `create_season.t` boot an app but do NOT seed the full
+  account/character/season fixture (they test anonymous/session/season-
+  auto-creation paths). Confirm whether the done-when covers them or only
+  the full-fixture web tests.
+
+Constraints (still apply to any further migration):
 
 - Fixtures stay **model-based in tempdirs** — never `write_file` to
-  `*.json` (AGENTS.md test convention). The builder is sugar over the
-  existing model calls, not a new persistence path.
-- `create()` does not generate an ID — the builder must `save` the account
-  before reading `getCol('id')` for `account_id` (AGENTS.md Model section;
-  `t/sim_parity.t::_http_world` is a correct reference implementation).
-- Season fixture needs a non-empty `faction_state` (syndicate influence 5)
-  or `Crier.pm:97` trips an uninitialized-leader warning.
-- Done-when: no web test hand-rolls app/account/character/season setup.
-  Migrate incrementally — the builder must not break the suite mid-flight;
-  each migrated file is a small commit.
-- Candidates already written in builder-shape (copy their setup into the
-  builder, then point them at it): `t/sim_parity.t::_http_world`,
-  `t/contract_response_shape.t`, `t/gameplay_invariants.t::_world`.
+  `*.json` (AGENTS.md test convention).
+- `create()` does not generate an ID — save the account before reading
+  `getCol('id')` (the builder does this).
+- Season fixture carries a non-empty `faction_state` (syndicate influence 5)
+  or `Crier.pm` trips an uninitialized-leader warning.
+- Migrate incrementally — each migrated file is a small reason-first commit;
+  `make perlcritic` + perltidy clean; run the file before committing.
 
 ### 3.2 Merge redundancy clusters
 
@@ -237,23 +294,25 @@ From `t/gameplay_invariants.t` / `t/contract_actions.t` /
 
 ## Resume checklist for the next session
 
-1. `git log --oneline -3` — confirm HEAD is at or past `bd935c6`;
-   `git status` clean (scratch untracked is fine).
+1. `git log --oneline -5` — confirm HEAD is at or past the season_recap
+   migration (`7dc700e`); `git status` clean (scratch untracked is fine).
 2. Read `docs/plan_test_bed_confidence.md` (Layer 3 = items 3.1–3.4;
    sequencing 3.1 → 3.3 → 3.2 → 3.4; F1–F5 follow-ups listed under their
-   layers).
+   layers) and the **3.1 section above** (builder options, migration
+   gotchas, remaining stragglers).
 3. Re-run `MOJO_MODE=test prove -l t` to confirm the suite is green before
-   adding to it (baseline: 86 files / 1,251 tests / ~126 s at `bd935c6`).
-4. Start with **3.1** (TestWorld builder): design it against the seams in
-   the section above, land it in `t/lib/` (sibling of TestEnv), migrate one
-   representative file first (suggest `t/sim_parity.t` — its `_http_world`
-   is already builder-shaped), then migrate the rest incrementally. Watch
-   the 90 s budget-target warning start to disappear as per-file boot cost
-   goes.
+   adding to it (baseline: **87 files / 1,285 tests**).
+4. **Finish 3.1** (the builder is landed; 23 files migrated): migrate the
+   four stragglers listed in the 3.1 section — `pawn_ap_exhaustion.t`,
+   `pawn_controller.t`, `season_end_web.t` are mechanical; `ap_ownership.t`
+   (TestCharacter stub) and the session/auth scope question need user
+   decisions — surface them, don't silently expand scope. Then 3.1's
+   done-when is met.
 5. Then **3.3** (ban internals from `t/`, extend `t/architecture.t`),
    **3.2** (merge clusters — cheap now that 3.1 landed), **3.4** (mutation
    gates). F1–F5 need user decisions before doc/code rewrites — surface
    them, don't silently fix.
 6. After each item: `make verify` + affected tests; `make ci-check` before
    push; commit reason-first. Mark the plan item landed (as done for all of
-   Layer 2).
+   Layer 2). Delete `docs/plan_*.md` only when ALL of Layer 3 + follow-ups
+   are done (plan-file convention).
