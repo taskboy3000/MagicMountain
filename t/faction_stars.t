@@ -1,40 +1,19 @@
 use Modern::Perl;
 use Test::More;
 
-use Test::Mojo;
-use File::Temp qw(tempdir);
 use FindBin;
 use lib ("$FindBin::Bin/../lib", "$FindBin::Bin/lib");
-use TestEnv;
-
-use MagicMountain::Model::Account;
-use MagicMountain::Model::Character;
-use MagicMountain::Model::Season;
+use TestWorld;
 
 sub setup_with_faction_state {
     my %fs = @_;
-    my $dataDir = tempdir(CLEANUP => 1);
-    $ENV{MM_DATA_DIR} = $dataDir;
-
-    my $season = MagicMountain::Model::Season->new(file => "$dataDir/seasons.json")
-        ->create(id => 's1', label => 'Test', status => 'active', day => 1, length => 30);
-    $season->setCol('faction_state', \%fs);
-    $season->save;
-
-    my $accts = MagicMountain::Model::Account->new(file => "$dataDir/accounts.json");
-    my $a = $accts->create(username => 'player');
-    $a->save;
-
-    my $t = TestEnv->create_app;
-    $t->app->characters->create(
-        name => 'player', account_id => $a->getCol('id'), season_id => 's1',
-        score => 0, scrap => 0, action_points => 15, action_points_max => 15,
-    )->save;
+    my ($t) = TestWorld->create(
+        season => { faction_state => \%fs },
+        char   => { ap => 15, ap_max => 15 },
+    );
 
     my $active_season = $t->app->active_season;
     $t->app->dominance_service->ensure_mountain_data($active_season);
-
-    $t->post_ok('/sessions', json => { displayName => 'player' })->status_is(200);
     return $t;
 }
 
