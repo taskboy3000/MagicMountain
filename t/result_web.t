@@ -1,38 +1,29 @@
 use Modern::Perl;
 use Test::More;
 
-use Test::Mojo;
-use File::Temp qw(tempdir);
 use FindBin;
 use lib ("$FindBin::Bin/../lib", "$FindBin::Bin/lib");
-use TestEnv;
-
-use MagicMountain::Model::Account;
-use MagicMountain::Model::Character;
-use MagicMountain::Model::Season;
+use TestWorld;
 
 sub setup {
-    my $dataDir = tempdir(CLEANUP => 1);
-    $ENV{MM_DATA_DIR} = $dataDir;
-    MagicMountain::Model::Season->new(file => "$dataDir/seasons.json")
-        ->create(id => 's1', label => 'Test', status => 'active', day => 1, length => 30)->save;
-
-    my $accts = MagicMountain::Model::Account->new(file => "$dataDir/accounts.json");
-    my $a = $accts->create(username => 'player');
-    $a->save;
-
-    my $chars = MagicMountain::Model::Character->new(file => "$dataDir/characters.json");
-    $chars->create(
-        name => 'player', account_id => $a->getCol('id'), season_id => 's1',
-        score => 0, scrap => 0, action_points => 15, action_points_max => 15,
-    )->save;
-
-    my $t = TestEnv->create_app;
-    $t->post_ok('/sessions', json => { displayName => 'player' })->status_is(200);
+    my ($t) = TestWorld->create(char => { ap => 15, ap_max => 15 });
     return $t;
 }
 
 sub _csrf { my $t = shift; $t->tx->res->json->{csrf_token} // '' }
+
+# Set the result payload + current_view on the logged-in character (the
+# /result fragment and /nav read these off the character row).
+sub _set_result {
+    my ($t, $result) = @_;
+    my $chars = $t->app->characters;
+    $chars->load;
+    my ($char) = @{ $chars->find(sub { $_[0]->{account_id} ne '' }) };
+    $char->setCol('result', $result);
+    $char->setCol('current_view', 'result');
+    $char->save;
+    return $char;
+}
 
 subtest 'no result — returns 204' => sub {
     my $t = setup;
@@ -50,10 +41,7 @@ subtest 'dismiss with no result — still ok' => sub {
 
 subtest 'show fragment when result set on character' => sub {
     my $t = setup;
-    my $chars = $t->app->characters;
-    $chars->load;
-    my ($char) = @{ $chars->find(sub { $_[0]->{account_id} ne '' }) };
-    $char->setCol('result', {
+    _set_result($t, {
         outcome      => 'sold',
         icon         => 'SCRAP',
         outcome_text => 'Sold!',
@@ -61,8 +49,6 @@ subtest 'show fragment when result set on character' => sub {
         message      => 'Sold to Test Faction for 42 scrap.',
         item_name    => 'thermal_box_001',
     });
-    $char->setCol('current_view', 'result');
-    $char->save;
 
     $t->get_ok('/result?_format=fragment')
       ->status_is(200)
@@ -77,18 +63,13 @@ subtest 'show fragment when result set on character' => sub {
 
 subtest 'show fragment without value — value row omitted' => sub {
     my $t = setup;
-    my $chars = $t->app->characters;
-    $chars->load;
-    my ($char) = @{ $chars->find(sub { $_[0]->{account_id} ne '' }) };
-    $char->setCol('result', {
+    _set_result($t, {
         outcome      => 'customer_left',
         icon         => 'ALERT',
         outcome_text => 'Customer Stormed Off',
         message      => 'The buyer storms off.',
         item_name    => 'thermal_box_001',
     });
-    $char->setCol('current_view', 'result');
-    $char->save;
 
     $t->get_ok('/result?_format=fragment')
       ->status_is(200)
@@ -98,18 +79,13 @@ subtest 'show fragment without value — value row omitted' => sub {
 
 subtest 'dismiss clears result and restores nav to home' => sub {
     my $t = setup;
-    my $chars = $t->app->characters;
-    $chars->load;
-    my ($char) = @{ $chars->find(sub { $_[0]->{account_id} ne '' }) };
-    $char->setCol('result', {
+    _set_result($t, {
         outcome      => 'collapse',
         icon         => 'ALERT',
         outcome_text => 'Artifact Collapsed',
         message      => 'The artifact crumbles.',
         item_name    => 'strange_crystal',
     });
-    $char->setCol('current_view', 'result');
-    $char->save;
 
     my $csrf = _csrf($t);
 
@@ -126,10 +102,7 @@ subtest 'dismiss clears result and restores nav to home' => sub {
 
 subtest 'nav returns result view when current_view is result' => sub {
     my $t = setup;
-    my $chars = $t->app->characters;
-    $chars->load;
-    my ($char) = @{ $chars->find(sub { $_[0]->{account_id} ne '' }) };
-    $char->setCol('result', {
+    _set_result($t, {
         outcome      => 'breakthrough',
         icon         => 'PREMIUM',
         outcome_text => 'Breakthrough!',
@@ -137,8 +110,6 @@ subtest 'nav returns result view when current_view is result' => sub {
         message      => 'A sudden breakthrough!',
         item_name    => 'ancient_relic',
     });
-    $char->setCol('current_view', 'result');
-    $char->save;
 
     $t->get_ok('/nav')
       ->status_is(200)
@@ -171,16 +142,11 @@ subtest 'do_continue — no result returns 400' => sub {
 
 subtest 'do_continue — unknown outcome returns 400' => sub {
     my $t = setup;
-    my $chars = $t->app->characters;
-    $chars->load;
-    my ($char) = @{ $chars->find(sub { $_[0]->{account_id} ne '' }) };
-    $char->setCol('result', {
+    _set_result($t, {
         outcome      => 'unknown_outcome',
         outcome_text => '???',
         message      => 'Something happened.',
     });
-    $char->setCol('current_view', 'result');
-    $char->save;
 
     my $csrf = _csrf($t);
     $t->post_ok('/result/continue' => {'X-CSRF-Token' => $csrf})
@@ -190,35 +156,14 @@ subtest 'do_continue — unknown outcome returns 400' => sub {
 };
 
 subtest 'do_continue — insufficient AP returns 400' => sub {
-    my $dataDir = tempdir(CLEANUP => 1);
-    $ENV{MM_DATA_DIR} = $dataDir;
-    MagicMountain::Model::Season->new(file => "$dataDir/seasons.json")
-        ->create(id => 's1', label => 'Test', status => 'active', day => 1, length => 30)->save;
-
-    my $accts = MagicMountain::Model::Account->new(file => "$dataDir/accounts.json");
-    my $a = $accts->create(username => 'player');
-    $a->save;
-
-    my $chars = MagicMountain::Model::Character->new(file => "$dataDir/characters.json");
-    $chars->create(
-        name => 'player', account_id => $a->getCol('id'), season_id => 's1',
-        score => 0, scrap => 0, action_points => 0, action_points_max => 15,
-    )->save;
-
-    my $t = TestEnv->create_app;
-    $t->post_ok('/sessions', json => { displayName => 'player' })->status_is(200);
-
-    $chars->load;
-    my ($char) = @{ $chars->find(sub { $_[0]->{account_id} ne '' }) };
-    $char->setCol('result', {
+    my ($t) = TestWorld->create(char => { ap => 0, ap_max => 15 });
+    _set_result($t, {
         outcome      => 'stopped',
         outcome_text => 'Stopped',
         value        => 24,
         message      => 'Artifact secured.',
         item_name    => 'thermal_box_001',
     });
-    $char->setCol('current_view', 'result');
-    $char->save;
 
     my $csrf = _csrf($t);
     $t->post_ok('/result/continue' => {'X-CSRF-Token' => $csrf})
@@ -228,35 +173,14 @@ subtest 'do_continue — insufficient AP returns 400' => sub {
 };
 
 subtest 'do_continue — prospecting outcome begins new prospecting' => sub {
-    my $dataDir = tempdir(CLEANUP => 1);
-    $ENV{MM_DATA_DIR} = $dataDir;
-    MagicMountain::Model::Season->new(file => "$dataDir/seasons.json")
-        ->create(id => 's1', label => 'Test', status => 'active', day => 1, length => 30)->save;
-
-    my $accts = MagicMountain::Model::Account->new(file => "$dataDir/accounts.json");
-    my $a = $accts->create(username => 'player');
-    $a->save;
-
-    my $chars = MagicMountain::Model::Character->new(file => "$dataDir/characters.json");
-    $chars->create(
-        name => 'player', account_id => $a->getCol('id'), season_id => 's1',
-        score => 0, scrap => 0, action_points => 15, action_points_max => 15,
-    )->save;
-
-    my $t = TestEnv->create_app;
-    $t->post_ok('/sessions', json => { displayName => 'player' })->status_is(200);
-
-    $chars->load;
-    my ($char) = @{ $chars->find(sub { $_[0]->{account_id} ne '' }) };
-    $char->setCol('result', {
+    my $t = setup;
+    _set_result($t, {
         outcome      => 'stopped',
         outcome_text => 'Stopped',
         value        => 24,
         message      => 'Artifact secured.',
         item_name    => 'thermal_box_001',
     });
-    $char->setCol('current_view', 'result');
-    $char->save;
 
     my $csrf = _csrf($t);
     $t->post_ok('/result/continue' => {'X-CSRF-Token' => $csrf})
@@ -269,45 +193,22 @@ subtest 'do_continue — prospecting outcome begins new prospecting' => sub {
 };
 
 subtest 'do_continue — market outcome begins new market visit' => sub {
-    my $dataDir = tempdir(CLEANUP => 1);
-    $ENV{MM_DATA_DIR} = $dataDir;
-    MagicMountain::Model::Season->new(file => "$dataDir/seasons.json")
-        ->create(id => 's1', label => 'Test', status => 'active', day => 1, length => 30)->save;
-
-    my $accts = MagicMountain::Model::Account->new(file => "$dataDir/accounts.json");
-    my $a = $accts->create(username => 'player');
-    $a->save;
-
-    my $chars = MagicMountain::Model::Character->new(file => "$dataDir/characters.json");
-    $chars->create(
-        name => 'player', account_id => $a->getCol('id'), season_id => 's1',
-        score => 0, scrap => 200, action_points => 15, action_points_max => 15,
-    )->save;
-
-    my $shed = MagicMountain::Model::ShedItem->new(file => "$dataDir/shed.json");
-    $shed->create(
-        char_id => $chars->find(sub { 1 })->[0]->getCol('id'),
-        artifact_id => 'thermal_box_001', original_value => 24,
-        decayed_value => 24, condition => 'fresh', days_in_shed => 0,
-        instability => 5, stage => 'strained', push_count => 2,
-        has_evolved => 0, behaviors => ['thermal'], archetypes => ['energy'],
-        estimated_value_min => 19, estimated_value_max => 29,
-    )->save;
-
-    my $t = TestEnv->create_app;
-    $t->post_ok('/sessions', json => { displayName => 'player' })->status_is(200);
-
-    $chars->load;
-    my ($char) = @{ $chars->find(sub { $_[0]->{account_id} ne '' }) };
-    $char->setCol('result', {
+    my ($t) = TestWorld->create(
+        char => { scrap => 200, ap => 15, ap_max => 15 },
+        shed => [ {
+            artifact_id => 'thermal_box_001', original_value => 24,
+            decayed_value => 24, instability => 5, stage => 'strained',
+            push_count => 2, behaviors => ['thermal'], archetypes => ['energy'],
+            estimated_value_min => 19, estimated_value_max => 29,
+        } ],
+    );
+    _set_result($t, {
         outcome      => 'sold',
         outcome_text => 'Sold!',
         value        => 42,
         message      => 'Sold to Test Faction.',
         item_name    => 'thermal_box_001',
     });
-    $char->setCol('current_view', 'result');
-    $char->save;
 
     my $csrf = _csrf($t);
     $t->post_ok('/result/continue' => {'X-CSRF-Token' => $csrf})
@@ -321,10 +222,7 @@ subtest 'do_continue — market outcome begins new market visit' => sub {
 
 subtest 'show — JSON response shape' => sub {
     my $t = setup;
-    my $chars = $t->app->characters;
-    $chars->load;
-    my ($char) = @{ $chars->find(sub { $_[0]->{account_id} ne '' }) };
-    $char->setCol('result', {
+    _set_result($t, {
         outcome      => 'collapse',
         icon         => 'ALERT',
         outcome_text => 'Artifact Collapsed',
@@ -332,8 +230,6 @@ subtest 'show — JSON response shape' => sub {
         message      => 'The artifact crumbles to dust.',
         item_name    => 'strange_crystal',
     });
-    $char->setCol('current_view', 'result');
-    $char->save;
 
     $t->get_ok('/result')
       ->status_is(200)
