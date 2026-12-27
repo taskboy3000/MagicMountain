@@ -4,6 +4,7 @@ use Test::More;
 use FindBin;
 use lib ("$FindBin::Bin/../lib", "$FindBin::Bin/lib");
 use TestEnv;
+use TestWorld;
 
 use Test::Mojo;
 use File::Temp qw(tempdir);
@@ -12,10 +13,6 @@ use Mojo::JSON qw(decode_json);
 use YAML::XS qw(Dump);
 
 use_ok('MagicMountain::Command::simulate');
-use MagicMountain::Model::Account;
-use MagicMountain::Model::Character;
-use MagicMountain::Model::Season;
-use MagicMountain::Model::ShedItem;
 
 # File-scope convention (same as t/bot_simulate.t): skip the boot-time
 # season check — this file seeds its own worlds. The simulate command
@@ -137,63 +134,18 @@ sub _run_sim {
 }
 
 # ── HTTP side ──────────────────────────────────────────────────────────
-# Season + human character (+ optional shed items) seeded as model
-# preconditions, then the app boots against the same data dir.
+# Season + human character (+ optional shed items) seeded via the shared
+# TestWorld builder (model preconditions in a tempdir), app booted and
+# logged in by the builder.
 sub _http_world {
     my (%opts) = @_;
-    my $data_dir = tempdir(CLEANUP => 1);
-    $ENV{MM_DATA_DIR} = $data_dir;
-
-    MagicMountain::Model::Season->new(file => "$data_dir/seasons.json")
-        ->create(
-            id => 's1', label => 'Parity', status => 'active',
-            day => 1, length => 30,
-            faction_state => {
-                syndicate => {
-                    influence => 5, artifacts_received => 0,
-                    intake_by_trait => {}, daily_intake => 0,
-                    days_since_purchase => 0, name => 'The Syndicate',
-                },
-            },
-        )->save;
-
-    my $accts = MagicMountain::Model::Account->new(file => "$data_dir/accounts.json");
-    my $acct  = $accts->create(username => 'parity');
-    $acct->save;
-
-    my $chars = MagicMountain::Model::Character->new(file => "$data_dir/characters.json");
-    my $char  = $chars->create(
-        name              => 'parity',
-        account_id        => $acct->getCol('id'),
-        season_id         => 's1',
-        score             => 0,
-        scrap             => 0,
-        action_points     => PARITY_AP,
-        action_points_max => PARITY_AP,
-        onboarding        => 15,
+    my ($t, $world) = TestWorld->create(
+        username   => 'parity',
+        season     => { label => 'Parity' },
+        char       => { ap => PARITY_AP, ap_max => PARITY_AP, onboarding => 15 },
+        ($opts{shed_items} ? (shed_items => $opts{shed_items}) : ()),
     );
-    $char->save;
-
-    if ($opts{shed_items}) {
-        my $shed = MagicMountain::Model::ShedItem->new(file => "$data_dir/shed.json");
-        for my $i (1 .. $opts{shed_items}) {
-            $shed->create(
-                char_id => $char->getCol('id'), artifact_id => 'test_cog',
-                original_value => 10, decayed_value => 10,
-                condition      => 'fresh', days_in_shed => 0,
-                instability    => 0, stage => 'stable', push_count => 0,
-                has_evolved    => 0, behaviors => ['thermal'],
-                estimated_value_min => 8, estimated_value_max => 12,
-            )->save;
-        }
-    }
-
-    my $t = TestEnv->create_app;
-    $t->app->log->level('fatal');
-    $t->post_ok('/sessions', json => { displayName => 'parity' })->status_is(200);
-    my $csrf = $t->tx->res->json->{csrf_token};
-
-    return ($t, { data_dir => $data_dir, csrf => $csrf, chars => $chars });
+    return ($t, $world);
 }
 
 sub _post {
