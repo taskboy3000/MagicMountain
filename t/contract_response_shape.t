@@ -3,15 +3,7 @@ use Test::More;
 
 use FindBin;
 use lib ("$FindBin::Bin/../lib", "$FindBin::Bin/lib");
-use TestEnv;
-
-use Test::Mojo;
-use File::Temp qw(tempdir);
-
-use MagicMountain::Model::Account;
-use MagicMountain::Model::Character;
-use MagicMountain::Model::Season;
-use MagicMountain::Model::ShedItem;
+use TestWorld;
 
 # ── Response-shape golden tests (plan_test_bed_confidence.md item 2.2) ──
 #
@@ -50,77 +42,21 @@ use MagicMountain::Model::ShedItem;
 # top-level key sets until the docs catch up.
 
 # ── World setup ────────────────────────────────────────────────────────
-# Model-based fixture in a tempdir (AGENTS.md test conventions), following
-# the setup_world pattern of t/contract_actions.t. Subtests needing a
-# different world get their own.
+# Model-based fixture in a tempdir via the shared TestWorld builder
+# (AGENTS.md test conventions). Subtests needing a different world get
+# their own. The CSRF token is stable for the session; the builder
+# captures it because later responses (204s, view JSON) do not
+# necessarily carry it — a stale read hands back '' and the write path
+# 302s to /login.
 sub setup_world {
     my (%opts) = @_;
-
-    my $dataDir = tempdir(CLEANUP => 1);
-    $ENV{MM_DATA_DIR} = $dataDir;
-
-    MagicMountain::Model::Season->new(file => "$dataDir/seasons.json")
-        ->create(
-            id => 's1', label => 'Test', status => 'active',
-            day => 1, length => 30,
-            faction_state => {
-                syndicate => {
-                    # Nonzero so the day-1 climate has a dominant faction
-                    # (a zero-influence world trips an uninitialized-leader
-                    # warning in the crier path — same fixture note as
-                    # t/gameplay_invariants.t).
-                    influence => 5, artifacts_received => 0,
-                    intake_by_trait => {}, daily_intake => 0,
-                    days_since_purchase => 0, name => 'The Syndicate',
-                },
-            },
-        )->save;
-
-    my $accts = MagicMountain::Model::Account->new(file => "$dataDir/accounts.json");
-    my $acct  = $accts->create(username => $opts{username} // 'player');
-    $acct->save;
-
-    my $chars = MagicMountain::Model::Character->new(file => "$dataDir/characters.json");
-    my $char  = $chars->create(
-        name              => $opts{username} // 'player',
-        account_id        => $acct->getCol('id'),
-        season_id         => 's1',
-        score             => 0,
-        scrap             => 0,
-        action_points     => 20,
-        action_points_max => 20,
-        onboarding        => 15,    # all onboarding bits seen → no notices
+    my ($t, $world) = TestWorld->create(
+        username => $opts{username} // 'player',
+        char     => { ap => 20, ap_max => 20, onboarding => 15 },
+        ($opts{shed_items} ? (shed_items => $opts{shed_items}) : ()),
+        ($opts{no_login}   ? (no_login   => 1) : ()),
     );
-    $char->save;
-
-    if ($opts{shed_items}) {
-        my $shed = MagicMountain::Model::ShedItem->new(file => "$dataDir/shed.json");
-        for my $i (1 .. $opts{shed_items}) {
-            $shed->create(
-                char_id => $char->getCol('id'), artifact_id => 'test_cog',
-                original_value => 10, decayed_value => 10,
-                condition      => 'fresh', days_in_shed => 0,
-                instability    => 0, stage => 'stable', push_count => 0,
-                has_evolved    => 0, behaviors => ['thermal'],
-                estimated_value_min => 8, estimated_value_max => 12,
-            )->save;
-        }
-    }
-
-    my $t = TestEnv->create_app;
-    $t->app->log->level('fatal');
-    if (!$opts{no_login}) {
-        $t->post_ok('/sessions', json => { displayName => $opts{username} // 'player' })
-            ->status_is(200);
-    }
-
-    # The CSRF token is stable for the session (csrf_token helper mints it
-    # once); capture it here because later responses (204s, view JSON) do
-    # not necessarily carry it — a stale read hands back '' and the write
-    # path 302s to /login.
-    my $csrf = $t->tx && $t->tx->res->json ? ($t->tx->res->json->{csrf_token} // '') : '';
-
-    return ($t, { chars => $chars, char => $char, csrf => $csrf });
+    return ($t, $world);
 }
 
 sub _char_row {
