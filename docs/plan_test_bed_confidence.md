@@ -3,14 +3,17 @@
 **Status:** approved direction 2026-12-26; Layer 1, and Layer 2 (2.1
 `c7b2a86`, 2.3 `7dae6a3`, 2.2 + 2.4 `c23a8a2`) done; Layer 3 in progress —
 **3.1 done 2026-12-27** (TestWorld builder landed, 25 web-test files
-migrated, `season_end_web.t` placeholder deleted, suite green: 86 files /
-1,283 tests; scope decisions recorded in 3.1). Next: 3.3.
+migrated, `season_end_web.t` placeholder deleted) and **3.3 done 2026-12-27**
+(internals gate landed `ebcaadb` + burn-down `2badd36`; the pinned exception
+ledger carries the remaining seam-heavy backlog). Suite green: 86 files /
+1,461 tests. Next: 3.2.
 **Goal:** make gameplay adjustments (D1 push-loop tension, D2 negotiation
 reachability, future balance work) safe: a fast test bed, contract coverage
 on the interfaces gameplay changes touch, and a suite that survives refactors.
 **Resume here:** `docs/plan_test_bed_layer3_context.md` — verified ground
 truth (git state, suite baseline, fixture/internals counts, gotchas) and the
-step-by-step resume checklist for Layer 3 (3.3 next; 3.1 done 2026-12-27).
+step-by-step resume checklist for Layer 3 (3.1 + 3.3 done 2026-12-27;
+3.2 next).
 
 Evidence base: `docs/review/ACTION_ITEMS.md` (P4.x, P5.x) and
 `docs/review/02b-test-suite-synthesis.md`. Facts below re-verified 2026-12-26:
@@ -243,13 +246,42 @@ separate change needing `/arch-review` (same pattern as F1).
   shed/decay 4 → 2; bot maintenance/rollover 5 → 2. Fewer files, same
   coverage, faster suite.
   *Done when:* each cluster is within its target count with no coverage loss.
-- [ ] **3.3 — P4.3 ban internals access in tests.** ~90 call sites reach
+- [x] **3.3 — P4.3 ban internals access in tests.** ~90 call sites reach
   private `_` methods; ~25 touch `->table` (AGENTS.md forbids both). Migrate
   to public API or delete with the code they probe; enforce in
   `t/architecture.t`. This is what makes the Layer-2 contract tests survive
   refactors.
   *Done when:* `t/architecture.t` rejects `_`-method and `->table` access
   from `t/` (with a documented exception list that shrinks over time).
+  *Done 2026-12-27* (`ebcaadb` gate + `2badd36` burn-down): the gate
+  landed — it scans
+  `t/*.t` + `t/lib/*.pm` for private `_member` refs (`->_\w+`, camelCase
+  included) and `->table` mutations (read-only `keys`/`values` iteration
+  stays allowed per the AGENTS.md batch pattern), with a per-file pinned
+  exception ledger: new violations in an excepted file fail too, so the
+  ledger only shrinks. Re-verified inventory is 95 private refs across 11
+  files + 21 `->table` mutations (the model-layer tests `model.t`/
+  `model_save_table_edit.t` own their table by design — pinned, like the
+  lib-side Model.pm exemption). Mechanical wins migrated now: `shed.t`
+  `make_item` uses public `create()` (the `table->{x}` seed was vestigial);
+  `market_dynamics.t` + `market_visit.t` call the public
+  `rules->dynamic_multiplier`/`faction_by_id`/`loyalty_bonus` instead of
+  Activity::MarketVisit's thin private delegations (whose own comment says
+  the rule lives in the service). Further burned down (`2badd36`): the
+  `_saveTable` batch calls → public `save_table` (`bot_routine.t` 1,
+  `service_pvp.t` 2) and the `_rollover` probes → public
+  `force_close_window` (`bot_window_fence.t` 2, `maintenance.t` 1 — the
+  production watchdog path that calls `_rollover` when no bot pids are in
+  flight). Remaining backlog stays pinned for burn-down:
+  `service_random_events.t` 42 (`_load` YAML-validation probes, no public
+  seam), `dominance_finds.t` 18 (`_finds_summary`; public seam via
+  `calculate_climate`), `activity_prospecting.t` 17 (`_find_spec`/
+  `_apply_defaults`/`_specs` oracles), `market_visit.t` 3 (`_pick_reaction`,
+  no public seam), `shed.t` 1 (`_item_view`; public seam is the `/shed`
+  route). The done-when is met: the gate rejects new internals access and
+  the pinned ledger only shrinks. The remaining seam-heavy backlog (some
+  would need new public lib APIs + `/arch-review`) is deferred follow-up
+  burn-down, not a blocker. Suite green: 86 files / 1,461 tests.
 - [ ] **3.4 — P4.4 behavior gates over statement coverage.** Mutation
   sampling on core economy modules (PawnCalculator, `Service::Market`
   pricing, Prospecting push math); CI-enforced rule that every historical
@@ -262,9 +294,9 @@ separate change needing `/arch-review` (same pattern as F1).
 1. **Layer 2 (2.1 → 2.3 → 2.2 → 2.4) — DONE 2026-12-26** (`c7b2a86`,
    `7dae6a3`, 2.2 + 2.4 `c23a8a2`). The contract net is in place for
    D1/D2 gameplay work.
-2. **Layer 3 (3.1 → 3.3 → 3.2 → 3.4) — 3.1 DONE 2026-12-27**; next 3.3.
-   Suite hygiene, not a blocker for gameplay work; 3.1 landed first because
-   it made every subsequent test edit cheaper.
+2. **Layer 3 (3.1 → 3.3 → 3.2 → 3.4) — 3.1 + 3.3 DONE 2026-12-27**; next
+   3.2. Suite hygiene, not a blocker for gameplay work; 3.1 landed first
+   because it made every subsequent test edit cheaper.
 3. When all items land, delete this file per the plan-file convention
    (arch-reviewer: plans are deleted after implementation is committed).
 

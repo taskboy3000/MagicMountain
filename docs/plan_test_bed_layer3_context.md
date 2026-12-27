@@ -17,11 +17,12 @@ plan work.
 **Status:** Layer 1 and all of Layer 2 are done and committed:
 2.1 `c7b2a86` (`t/contract_actions.t`), 2.3 `7dae6a3`
 (`t/gameplay_invariants.t`), 2.2 + 2.4 `c23a8a2`
-(`t/contract_response_shape.t`, `t/sim_parity.t`). Layer 3: **3.1 done
-2026-12-27** (TestWorld builder, 25 files migrated, season_end_web.t
-deleted, suite green 86 files / 1,283 tests — see the 3.1 section below).
-Next per the plan's sequencing: **3.3** (ban internals in `t/`), then
-3.2 → 3.4. Five findings are
+(`t/contract_response_shape.t`, `t/sim_parity.t`). Layer 3: **3.1 done and
+3.3 done 2026-12-27** (3.1: TestWorld builder, 25 files migrated,
+season_end_web.t deleted; 3.3: internals gate landed `ebcaadb` + burn-down
+`2badd36`, the pinned ledger carries the seam-heavy backlog — see the 3.1
+and 3.3 sections below). Suite green: 86 files / 1,461 tests. Next: 3.2
+→ 3.4. Five findings are
 filed as F1–F5 in the plan file's follow-up sections; all need user
 decisions before any doc/code rewrite (pattern: tests pin real behavior;
 rewrites become separate changes needing `/arch-review`):
@@ -197,30 +198,61 @@ were from the planning phase — re-triage before merging):
 Do 3.1 before 3.2: merging files that share a builder is far cheaper than
 merging them with hand-rolled setup.
 
-### 3.3 Ban internals access in tests
+### 3.3 Ban internals access in tests — DONE (`ebcaadb` gate + `2badd36` burn-down)
 
-Current counts (`grep -c` over `t/*.t t/lib/*.pm`):
+**The gate exists:** `t/architecture.t` now scans `t/*.t` + `t/lib/*.pm`
+(architecture.t itself excluded) with two rules:
 
-- **Private `_`-method calls: 86 sites**, concentrated:
-  `service_random_events.t` 42, `dominance_finds.t` 18,
-  `activity_prospecting.t` 15, `market_visit.t` 8, `market_dynamics.t` 2,
-  `shed.t` 1. (Grep pattern `\->_[a-z_]+\(` — re-verify when starting.)
-- **`->table` accesses: 33 sites**, but most are legitimate: `model.t` 16
-  and `model_save_table_edit.t` 5 test the model layer itself (the batch
-  pattern), `architecture.t` 6 is the gate. Real hygiene targets in
-  behavior tests: `service_pvp.t` 2, `shed.t` 1, `end_season.t` 1,
-  `decay.t` 1. (`season_end_web.t`'s site went away with the file —
-  deleted in the 3.1 close-out.)
+- **Private refs:** `->_\w+` (any `_`-prefixed member via `->`, camelCase
+  like `_saveTable` included — the old `\->_[a-z_]+\(` count missed
+  paren-less calls like `$maint->_rollover` and camelCase).
+- **`->table` mutations:** assignment into `->table->{...}` and
+  `delete ... ->table->{...}`. Read-only iteration (`keys`/`values %{
+  $model->table }`) stays ALLOWED per the AGENTS.md batch pattern.
 
-`t/architecture.t` currently gates **lib/** only (Activity→transcript,
-Controller→`->row`, template mutations, table-mutation/`_saveTable`
-model-internal). 3.3 extends it to `t/`: reject `_`-method and mutating
-`->table` access from `t/`, with a documented exception list that shrinks
-over time. AGENTS.md distinction to encode: **read-only iteration**
-(`keys %{ $model->table }` for batch loops) is allowed; mutating cells or
-calling `_saveTable` is not. Migration rule: move to a public API, or
-delete the probe along with the code it probes — a test reaching into
-internals is usually testing the wrong seam.
+Full-line comments are stripped before matching (decay.t:37's prose
+doesn't trip it; no trailing-comment hits exist — re-check if that
+changes). **Exception ledger:** `%internals_exceptions` pins the known
+count per file per rule; a count ABOVE the pin fails, so files may not
+gain new violations and the ledger only shrinks.
+
+**Re-verified inventory (2026-12-27, broader pattern):** 95 private refs
+across 11 files + 21 `->table` mutations. The original counts (86 / 33)
+were from the paren-only pattern and predate the 3.1 deletions.
+
+**Migrated (mechanical wins, in `ebcaadb`):**
+
+- `t/shed.t` `make_item` — public `create()` replaces the vestigial
+  `$item->table->{x} = {}` seed + setCol loop (`_item_view` reads `getCol`
+  from `row` only; 31 assertions unchanged before/after).
+- `t/market_dynamics.t` 2 sites — `$m->rules->dynamic_multiplier(...)`
+  (the Activity's `_dynamic_multiplier` is a thin delegation whose own
+  comment says the rule lives in the service).
+- `t/market_visit.t` 5 sites — `$m->rules->faction_by_id` /
+  `$m->rules->loyalty_bonus`. Subtest labels renamed to the public names.
+
+**Remaining pinned backlog (burn down, file by file):**
+
+| File | Pinned | What | Burn-down seam |
+|---|---|---|---|
+| service_random_events.t | 42 | `_load` YAML-validation `dies_ok` probes | no public seam; would need a public loader or keep excepted |
+| dominance_finds.t | 18 | `_finds_summary` text probes | public via `calculate_climate`/`ensure_mountain_data` → `$fc->{finds_summary}` |
+| activity_prospecting.t | 17 | `_find_spec`/`_apply_defaults`/`_specs` oracles | read expectations from the content YAML; drive via `dispatch` |
+| market_visit.t | 3 | `_pick_reaction` (Activity-internal YAML reactions) | no public seam |
+| model.t 1 (+16 tables), model_save_table_edit.t (+5 tables) | — | model-layer tests exercising the model's own internals | keep pinned (lib-side Model.pm exemption parity) |
+| shed.t | 1 | `_item_view` probe (blessed fake self) | public seam is the `/shed` route (covered in shed_web.t) |
+
+**Burned down 2026-12-27 (pins removed):** `_saveTable` → public
+`save_table` (bot_routine.t 1, service_pvp.t 2); `_rollover` → public
+`force_close_window` (bot_window_fence.t 2, maintenance.t 1 — with no bot
+pids in flight, force_close_window is the production watchdog path that
+calls `_rollover`, so the tests now drive the real trigger). Also
+mechanical: market_dynamics.t/market_visit.t rules-delegation calls and
+shed.t `make_item` → public `create()` (in `ebcaadb`).
+
+Migration rule (unchanged): move to a public API, or delete the probe
+along with the code it probes — a test reaching into internals is usually
+testing the wrong seam.
 
 ### 3.4 Behavior gates over statement coverage
 
@@ -295,23 +327,22 @@ From `t/gameplay_invariants.t` / `t/contract_actions.t` /
 
 ## Resume checklist for the next session
 
-1. `git log --oneline -5` — confirm HEAD is at or past the 3.1 close-out
-   (deleted `t/season_end_web.t` + plan/context doc updates); `git status`
-   clean (scratch untracked is fine).
+1. `git log --oneline -5` — confirm HEAD is at or past the 3.3 doc
+   close-out (3.1 + 3.3 done 2026-12-27); `git status` clean (scratch
+   untracked is fine).
 2. Read `docs/plan_test_bed_confidence.md` (Layer 3 = items 3.1–3.4;
-   sequencing 3.3 → 3.2 → 3.4 — 3.1 is done; F1–F5 follow-ups listed
+   sequencing 3.2 → 3.4 — 3.1 + 3.3 are done; F1–F5 follow-ups listed
    under their layers) and the **3.1 section above** (builder options and
    migration gotchas — still the reference for any new test fixtures).
 3. Re-run `MOJO_MODE=test prove -l t` to confirm the suite is green before
-   adding to it (baseline: **86 files / 1,283 tests** after the
-   season_end_web.t deletion).
-4. **3.1 is closed** (builder landed, 25 files migrated, scope decisions
-   recorded in the 3.1 section). Start **3.3** (ban internals from `t/`,
-   extend `t/architecture.t`) — the counts and migration rule are in the
-   3.3 section above.
-5. Then **3.2** (merge clusters — cheap now that 3.1 landed), **3.4**
-   (mutation gates). F1–F5 need user decisions before doc/code rewrites —
-   surface them, don't silently fix.
+   adding to it (baseline: **86 files / 1,461 tests** — the 3.3 gate adds
+   ~178 assertions to `t/architecture.t`).
+4. **3.1 and 3.3 are closed.** Next is **3.2** (merge redundancy clusters
+   — cheap now that 3.1 landed). The 3.3 gate's pinned ledger
+   (`t/architecture.t`) carries the deferred seam-heavy burn-down; lower a
+   pin only by clearing it, never raise one.
+5. Then **3.4** (mutation gates). F1–F5 need user decisions before
+   doc/code rewrites — surface them, don't silently fix.
 6. After each item: `make verify` + affected tests; `make ci-check` before
    push; commit reason-first. Mark the plan item landed (as done for all of
    Layer 2). Delete `docs/plan_*.md` only when ALL of Layer 3 + follow-ups
