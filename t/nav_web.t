@@ -1,197 +1,72 @@
 use Modern::Perl;
 use Test::More;
 
-use Test::Mojo;
-use File::Temp qw(tempdir);
 use FindBin;
 use lib ("$FindBin::Bin/../lib", "$FindBin::Bin/lib");
-use TestEnv;
+use TestWorld;
 
-use MagicMountain::Model::Account;
-use MagicMountain::Model::Character;
-use MagicMountain::Model::ShedItem;
-use MagicMountain::Model::Season;
+# Standard shed item for the nav fixtures (bazaar-active stock).
+my %COG = (
+    artifact_id => 'test_cog',
+    original_value => 10, decayed_value => 10,
+    estimated_value_min => 8, estimated_value_max => 12,
+);
 
 sub setup_idle {
-    my $dataDir = tempdir(CLEANUP => 1);
-    $ENV{MM_DATA_DIR} = $dataDir;
-
-    MagicMountain::Model::Season->new(file => "$dataDir/seasons.json")
-        ->create(id => 's1', label => 'Test', status => 'active', day => 1, length => 30)->save;
-
-    my $accts = MagicMountain::Model::Account->new(file => "$dataDir/accounts.json");
-    my $a = $accts->create(username => 'player');
-    $a->save;
-
-    my $chars = MagicMountain::Model::Character->new(file => "$dataDir/characters.json");
-    $chars->create(
-        name => 'player', account_id => $a->getCol('id'), season_id => 's1',
-        score => 0, scrap => 0, action_points => 15, action_points_max => 15,
-        onboarding => 15,
-    )->save;
-
-    # Add a shed item so bazaar is active
-    my ($char) = @{ $chars->find(sub { $_[0]->{account_id} eq $a->getCol('id') }) };
-    my $shed = MagicMountain::Model::ShedItem->new(file => "$dataDir/shed.json");
-    $shed->create(
-        char_id => $char->getCol('id'), artifact_id => 'test_cog',
-        original_value => 10, decayed_value => 10,
-        condition => 'fresh', days_in_shed => 0,
-        instability => 0, stage => 'stable', push_count => 0,
-        has_evolved => 0, behaviors => ['thermal'],
-        estimated_value_min => 8, estimated_value_max => 12,
-    )->save;
-
-    my $t = TestEnv->create_app;
-    $t->post_ok('/sessions', json => { displayName => 'player' })->status_is(200);
+    my ($t) = TestWorld->create(
+        char => { ap => 15, ap_max => 15, onboarding => 15 },
+        shed => [ { %COG } ],
+    );
     return $t;
 }
 
 sub setup_no_ap {
-    my $dataDir = tempdir(CLEANUP => 1);
-    $ENV{MM_DATA_DIR} = $dataDir;
-
-    MagicMountain::Model::Season->new(file => "$dataDir/seasons.json")
-        ->create(id => 's1', label => 'Test', status => 'active', day => 1, length => 30)->save;
-
-    my $accts = MagicMountain::Model::Account->new(file => "$dataDir/accounts.json");
-    my $a = $accts->create(username => 'tired');
-    $a->save;
-
-    my $chars = MagicMountain::Model::Character->new(file => "$dataDir/characters.json");
-    $chars->create(
-        name => 'tired', account_id => $a->getCol('id'), season_id => 's1',
-        score => 0, scrap => 0, action_points => 0, action_points_max => 15,
-        onboarding => 15,
-    )->save;
-
-    my $t = TestEnv->create_app;
-    $t->post_ok('/sessions', json => { displayName => 'tired' })->status_is(200);
+    my ($t) = TestWorld->create(
+        username => 'tired',
+        char     => { ap => 0, ap_max => 15, onboarding => 15 },
+    );
     return $t;
 }
 
 sub setup_empty_shed {
-    my $dataDir = tempdir(CLEANUP => 1);
-    $ENV{MM_DATA_DIR} = $dataDir;
-
-    MagicMountain::Model::Season->new(file => "$dataDir/seasons.json")
-        ->create(id => 's1', label => 'Test', status => 'active', day => 1, length => 30)->save;
-
-    my $accts = MagicMountain::Model::Account->new(file => "$dataDir/accounts.json");
-    my $a = $accts->create(username => 'empty');
-    $a->save;
-
-    my $chars = MagicMountain::Model::Character->new(file => "$dataDir/characters.json");
-    $chars->create(
-        name => 'empty', account_id => $a->getCol('id'), season_id => 's1',
-        score => 0, scrap => 0, action_points => 15, action_points_max => 15,
-        onboarding => 15,
-    )->save;
-
-    my $t = TestEnv->create_app;
-    $t->post_ok('/sessions', json => { displayName => 'empty' })->status_is(200);
+    my ($t) = TestWorld->create(
+        username => 'empty',
+        char     => { ap => 15, ap_max => 15, onboarding => 15 },
+    );
     return $t;
 }
 
 sub setup_prospecting {
-    my $dataDir = tempdir(CLEANUP => 1);
-    $ENV{MM_DATA_DIR} = $dataDir;
-
-    MagicMountain::Model::Season->new(file => "$dataDir/seasons.json")
-        ->create(id => 's1', label => 'Test', status => 'active', day => 1, length => 30)->save;
-
-    my $accts = MagicMountain::Model::Account->new(file => "$dataDir/accounts.json");
-    my $a = $accts->create(username => 'prospector');
-    $a->save;
-
-    my $chars = MagicMountain::Model::Character->new(file => "$dataDir/characters.json");
-    $chars->create(
-        name => 'prospector', account_id => $a->getCol('id'), season_id => 's1',
-        score => 0, scrap => 0, action_points => 15, action_points_max => 15,
-        onboarding => 15,
-    )->save;
-
-    my $t = TestEnv->create_app;
-    $t->post_ok('/sessions', json => { displayName => 'prospector' })->status_is(200);
-    my $csrf = $t->tx->res->json->{csrf_token} // '';
-    $t->post_ok('/prospecting/begin' => {'X-CSRF-Token' => $csrf})->status_is(200);
+    my ($t, $w) = TestWorld->create(
+        username => 'prospector',
+        char     => { ap => 15, ap_max => 15, onboarding => 15 },
+    );
+    $t->post_ok('/prospecting/begin' => {'X-CSRF-Token' => $w->{csrf}})->status_is(200);
     return $t;
 }
 
 sub setup_market {
-    my $dataDir = tempdir(CLEANUP => 1);
-    $ENV{MM_DATA_DIR} = $dataDir;
-
-    MagicMountain::Model::Season->new(file => "$dataDir/seasons.json")
-        ->create(id => 's1', label => 'Test', status => 'active', day => 1, length => 30)->save;
-
-    my $accts = MagicMountain::Model::Account->new(file => "$dataDir/accounts.json");
-    my $a = $accts->create(username => 'trader');
-    $a->save;
-
-    my $chars = MagicMountain::Model::Character->new(file => "$dataDir/characters.json");
-    $chars->create(
-        name => 'trader', account_id => $a->getCol('id'), season_id => 's1',
-        score => 0, scrap => 0, action_points => 15, action_points_max => 15,
-        onboarding => 15,
-    )->save;
-
-    # Shed item needed for market visit
-    my ($char) = @{ $chars->find(sub { $_[0]->{account_id} eq $a->getCol('id') }) };
-    my $shed = MagicMountain::Model::ShedItem->new(file => "$dataDir/shed.json");
-    $shed->create(
-        char_id => $char->getCol('id'), artifact_id => 'test_cog',
-        original_value => 10, decayed_value => 10,
-        condition => 'fresh', days_in_shed => 0,
-        instability => 0, stage => 'stable', push_count => 0,
-        has_evolved => 0, behaviors => ['thermal'],
-        estimated_value_min => 8, estimated_value_max => 12,
-    )->save;
-
-    my $t = TestEnv->create_app;
-    $t->post_ok('/sessions', json => { displayName => 'trader' })->status_is(200);
-    my $csrf = $t->tx->res->json->{csrf_token} // '';
-    $t->post_ok('/market/begin' => {'X-CSRF-Token' => $csrf})->status_is(200);
+    my ($t, $w) = TestWorld->create(
+        username => 'trader',
+        char     => { ap => 15, ap_max => 15, onboarding => 15 },
+        shed     => [ { %COG } ],
+    );
+    $t->post_ok('/market/begin' => { 'X-CSRF-Token' => $w->{csrf} })->status_is(200);
     return $t;
 }
 
-# Trader with a banned-trait item in the shed and a market visit in flight.
-# Pawn eligibility must respect the one-activity-at-a-time guard even when
-# AP and banned stock are available (regression: pawn tab used to stay
-# active, its ledger offered PAWN buttons, every offer 400'd, and the
+# Trader with a banned-trait item in the shed (market visit started by the
+# caller). Pawn eligibility must respect the one-activity-at-a-time guard
+# even when AP and banned stock are available (regression: pawn tab used to
+# stay active, its ledger offered PAWN buttons, every offer 400'd, and the
 # silent reload bounced the player back to the market tab).
 sub setup_market_with_banned {
-    my $dataDir = tempdir(CLEANUP => 1);
-    $ENV{MM_DATA_DIR} = $dataDir;
-
-    MagicMountain::Model::Season->new(file => "$dataDir/seasons.json")
-        ->create(id => 's1', label => 'Test', status => 'active', day => 1, length => 30,
-            faction_climate => { banned_traits => ['restricted'] })->save;
-
-    my $accts = MagicMountain::Model::Account->new(file => "$dataDir/accounts.json");
-    my $a = $accts->create(username => 'fence');
-    $a->save;
-
-    my $chars = MagicMountain::Model::Character->new(file => "$dataDir/characters.json");
-    $chars->create(
-        name => 'fence', account_id => $a->getCol('id'), season_id => 's1',
-        score => 0, scrap => 0, action_points => 15, action_points_max => 15,
-        onboarding => 15,
-    )->save;
-
-    my ($char) = @{ $chars->find(sub { $_[0]->{account_id} eq $a->getCol('id') }) };
-    my $shed = MagicMountain::Model::ShedItem->new(file => "$dataDir/shed.json");
-    $shed->create(
-        char_id => $char->getCol('id'), artifact_id => 'test_cog',
-        original_value => 10, decayed_value => 10,
-        condition => 'fresh', days_in_shed => 0,
-        instability => 0, stage => 'stable', push_count => 0,
-        has_evolved => 0, behaviors => ['restricted'],
-        estimated_value_min => 8, estimated_value_max => 12,
-    )->save;
-
-    my $t = TestEnv->create_app;
-    $t->post_ok('/sessions', json => { displayName => 'fence' })->status_is(200);
+    my ($t) = TestWorld->create(
+        username => 'fence',
+        season   => { faction_climate => { banned_traits => ['restricted'] } },
+        char     => { ap => 15, ap_max => 15, onboarding => 15 },
+        shed     => [ { %COG, behaviors => ['restricted'] } ],
+    );
     return $t;
 }
 
@@ -336,36 +211,11 @@ subtest 'idle context text' => sub {
 };
 
 subtest 'AP=1 — bazaar active but prospect inactive' => sub {
-    my $dataDir = tempdir(CLEANUP => 1);
-    $ENV{MM_DATA_DIR} = $dataDir;
-
-    MagicMountain::Model::Season->new(file => "$dataDir/seasons.json")
-        ->create(id => 's1', label => 'Test', status => 'active', day => 1, length => 30)->save;
-
-    my $accts = MagicMountain::Model::Account->new(file => "$dataDir/accounts.json");
-    my $a = $accts->create(username => 'lowap');
-    $a->save;
-
-    my $chars = MagicMountain::Model::Character->new(file => "$dataDir/characters.json");
-    $chars->create(
-        name => 'lowap', account_id => $a->getCol('id'), season_id => 's1',
-        score => 0, scrap => 0, action_points => 1, action_points_max => 15,
-        onboarding => 15,
-    )->save;
-
-    my ($char) = @{ $chars->find(sub { $_[0]->{account_id} eq $a->getCol('id') }) };
-    my $shed = MagicMountain::Model::ShedItem->new(file => "$dataDir/shed.json");
-    $shed->create(
-        char_id => $char->getCol('id'), artifact_id => 'test_cog',
-        original_value => 10, decayed_value => 10,
-        condition => 'fresh', days_in_shed => 0,
-        instability => 0, stage => 'stable', push_count => 0,
-        has_evolved => 0, behaviors => ['thermal'],
-        estimated_value_min => 8, estimated_value_max => 12,
-    )->save;
-
-    my $t = TestEnv->create_app;
-    $t->post_ok('/sessions', json => { displayName => 'lowap' })->status_is(200);
+    my ($t) = TestWorld->create(
+        username => 'lowap',
+        char     => { ap => 1, ap_max => 15, onboarding => 15 },
+        shed     => [ { %COG } ],
+    );
 
     $t->get_ok('/nav')
       ->status_is(200);
@@ -392,26 +242,11 @@ subtest 'X-Nav-View header changes stored view' => sub {
 };
 
 subtest 'no activity defaults stored view to home' => sub {
-    my $dataDir = tempdir(CLEANUP => 1);
-    $ENV{MM_DATA_DIR} = $dataDir;
-
-    MagicMountain::Model::Season->new(file => "$dataDir/seasons.json")
-        ->create(id => 's1', label => 'Test', status => 'active', day => 1, length => 30)->save;
-
-    my $accts = MagicMountain::Model::Account->new(file => "$dataDir/accounts.json");
-    my $a = $accts->create(username => 'fresh');
-    $a->save;
-
-    my $chars = MagicMountain::Model::Character->new(file => "$dataDir/characters.json");
-    $chars->create(
-        name => 'fresh', account_id => $a->getCol('id'), season_id => 's1',
-        score => 0, scrap => 0, action_points => 15, action_points_max => 15,
-        onboarding => 15,
+    my ($t) = TestWorld->create(
+        username => 'fresh',
+        char     => { ap => 15, ap_max => 15, onboarding => 15 },
         # No current_view set — should default to home
-    )->save;
-
-    my $t = TestEnv->create_app;
-    $t->post_ok('/sessions', json => { displayName => 'fresh' })->status_is(200);
+    );
 
     $t->get_ok('/nav')
       ->status_is(200)
@@ -469,25 +304,10 @@ subtest 'primary_tabs do not include account' => sub {
 };
 
 subtest 'onboarding — fresh character hides unrevealed tabs' => sub {
-    my $dataDir = tempdir(CLEANUP => 1);
-    $ENV{MM_DATA_DIR} = $dataDir;
-
-    MagicMountain::Model::Season->new(file => "$dataDir/seasons.json")
-        ->create(id => 's1', label => 'Test', status => 'active', day => 1, length => 30)->save;
-
-    my $accts = MagicMountain::Model::Account->new(file => "$dataDir/accounts.json");
-    my $a = $accts->create(username => 'fresh');
-    $a->save;
-
-    my $chars = MagicMountain::Model::Character->new(file => "$dataDir/characters.json");
-    $chars->create(
-        name => 'fresh', account_id => $a->getCol('id'), season_id => 's1',
-        score => 0, scrap => 0, action_points => 15, action_points_max => 15,
-        onboarding => 0,
-    )->save;
-
-    my $t = TestEnv->create_app;
-    $t->post_ok('/sessions', json => { displayName => 'fresh' })->status_is(200);
+    my ($t) = TestWorld->create(
+        username => 'fresh',
+        char     => { ap => 15, ap_max => 15, onboarding => 0 },
+    );
 
     $t->get_ok('/nav')
       ->status_is(200);
@@ -509,36 +329,11 @@ subtest 'onboarding — fresh character hides unrevealed tabs' => sub {
 };
 
 subtest 'onboarding — bazaar revealed with shed item' => sub {
-    my $dataDir = tempdir(CLEANUP => 1);
-    $ENV{MM_DATA_DIR} = $dataDir;
-
-    MagicMountain::Model::Season->new(file => "$dataDir/seasons.json")
-        ->create(id => 's1', label => 'Test', status => 'active', day => 1, length => 30)->save;
-
-    my $accts = MagicMountain::Model::Account->new(file => "$dataDir/accounts.json");
-    my $a = $accts->create(username => 'shedder');
-    $a->save;
-
-    my $chars = MagicMountain::Model::Character->new(file => "$dataDir/characters.json");
-    $chars->create(
-        name => 'shedder', account_id => $a->getCol('id'), season_id => 's1',
-        score => 0, scrap => 0, action_points => 15, action_points_max => 15,
-        onboarding => 1,  # BIT_BAZAAR only
-    )->save;
-
-    my ($char) = @{ $chars->find(sub { $_[0]->{account_id} eq $a->getCol('id') }) };
-    my $shed = MagicMountain::Model::ShedItem->new(file => "$dataDir/shed.json");
-    $shed->create(
-        char_id => $char->getCol('id'), artifact_id => 'test_cog',
-        original_value => 10, decayed_value => 10,
-        condition => 'fresh', days_in_shed => 0,
-        instability => 0, stage => 'stable', push_count => 0,
-        has_evolved => 0, behaviors => ['thermal'],
-        estimated_value_min => 8, estimated_value_max => 12,
-    )->save;
-
-    my $t = TestEnv->create_app;
-    $t->post_ok('/sessions', json => { displayName => 'shedder' })->status_is(200);
+    my ($t) = TestWorld->create(
+        username => 'shedder',
+        char     => { ap => 15, ap_max => 15, onboarding => 1 },  # BIT_BAZAAR only
+        shed     => [ { %COG } ],
+    );
 
     $t->get_ok('/nav')
       ->status_is(200);
