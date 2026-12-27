@@ -1,34 +1,12 @@
 use Modern::Perl;
 use Test::More;
 
-use Test::Mojo;
-use File::Temp qw(tempdir);
-use File::Slurp qw(write_file);
 use FindBin;
 use lib ("$FindBin::Bin/../lib", "$FindBin::Bin/lib");
-use TestEnv;
-
-use MagicMountain::Model::Account;
-use MagicMountain::Model::Character;
-use MagicMountain::Model::Season;
+use TestWorld;
 
 sub setup {
-    my $dataDir = tempdir(CLEANUP => 1);
-    $ENV{MM_DATA_DIR} = $dataDir;
-    MagicMountain::Model::Season->new(file => "$dataDir/seasons.json")
-        ->create(id => 's1', label => 'Test', status => 'active', day => 1, length => 30)->save;
-
-    my $accts = MagicMountain::Model::Account->new(file => "$dataDir/accounts.json");
-    my $a = $accts->create(username => 'player');
-    $a->save;
-    my $chars = MagicMountain::Model::Character->new(file => "$dataDir/characters.json");
-    $chars->create(
-        name => 'player', account_id => $a->getCol('id'), season_id => 's1',
-        score => 0, scrap => 2000, action_points => 15, action_points_max => 15,
-    )->save;
-
-    my $t = TestEnv->create_app;
-    $t->post_ok('/sessions', json => { displayName => 'player' })->status_is(200);
+    my ($t) = TestWorld->create(char => { scrap => 2000, ap => 15, ap_max => 15 });
     return $t;
 }
 
@@ -77,68 +55,26 @@ subtest 'purchase — unknown skill_id dies' => sub {
 };
 
 subtest 'purchase — insufficient scrap dies' => sub {
-    my $dataDir = tempdir(CLEANUP => 1);
-    $ENV{MM_DATA_DIR} = $dataDir;
-    MagicMountain::Model::Season->new(file => "$dataDir/seasons.json")
-        ->create(id => 's1', label => 'Test', status => 'active', day => 1, length => 30)->save;
-
-    my $accts = MagicMountain::Model::Account->new(file => "$dataDir/accounts.json");
-    my $a = $accts->create(username => 'player');
-    $a->save;
-    my $chars = MagicMountain::Model::Character->new(file => "$dataDir/characters.json");
-    $chars->create(
-        name => 'player', account_id => $a->getCol('id'), season_id => 's1',
-        score => 0, scrap => 0, action_points => 15, action_points_max => 15,
-    )->save;
-
-    my $t = TestEnv->create_app;
-    $t->post_ok('/sessions', json => { displayName => 'player' })->status_is(200);
+    my ($t) = TestWorld->create(char => { scrap => 0, ap => 15, ap_max => 15 });
     my $csrf = _csrf($t);
     $t->post_ok('/skills/purchase' => {'X-CSRF-Token' => $csrf} => json => { skill_id => 'prospecting' })
       ->status_is(400);
 };
 
 subtest 'purchase — already at max dies' => sub {
-    my $dataDir = tempdir(CLEANUP => 1);
-    $ENV{MM_DATA_DIR} = $dataDir;
-    MagicMountain::Model::Season->new(file => "$dataDir/seasons.json")
-        ->create(id => 's1', label => 'Test', status => 'active', day => 1, length => 30)->save;
-
-    my $accts = MagicMountain::Model::Account->new(file => "$dataDir/accounts.json");
-    my $a = $accts->create(username => 'player');
-    $a->save;
-    my $chars = MagicMountain::Model::Character->new(file => "$dataDir/characters.json");
-    $chars->create(
-        name => 'player', account_id => $a->getCol('id'), season_id => 's1',
-        score => 0, scrap => 999, action_points => 15, action_points_max => 15,
-        skill_prospecting => 4,
-    )->save;
-
-    my $t = TestEnv->create_app;
-    $t->post_ok('/sessions', json => { displayName => 'player' })->status_is(200);
+    my ($t) = TestWorld->create(
+        char => { scrap => 999, ap => 15, ap_max => 15, cols => { skill_prospecting => 4 } },
+    );
     my $csrf = _csrf($t);
     $t->post_ok('/skills/purchase' => {'X-CSRF-Token' => $csrf} => json => { skill_id => 'prospecting' })
       ->status_is(400);
 };
 
 subtest 'index — max-level skill has no upgrade action' => sub {
-    my $dataDir = tempdir(CLEANUP => 1);
-    $ENV{MM_DATA_DIR} = $dataDir;
-    MagicMountain::Model::Season->new(file => "$dataDir/seasons.json")
-        ->create(id => 's1', label => 'Test', status => 'active', day => 1, length => 30)->save;
-
-    my $accts = MagicMountain::Model::Account->new(file => "$dataDir/accounts.json");
-    my $a = $accts->create(username => 'master');
-    $a->save;
-    my $chars = MagicMountain::Model::Character->new(file => "$dataDir/characters.json");
-    $chars->create(
-        name => 'master', account_id => $a->getCol('id'), season_id => 's1',
-        score => 0, scrap => 9999, action_points => 15, action_points_max => 15,
-        skill_prospecting => 4,
-    )->save;
-
-    my $t = TestEnv->create_app;
-    $t->post_ok('/sessions', json => { displayName => 'master' })->status_is(200);
+    my ($t) = TestWorld->create(
+        username => 'master',
+        char     => { scrap => 9999, ap => 15, ap_max => 15, cols => { skill_prospecting => 4 } },
+    );
     $t->get_ok('/skills')
       ->status_is(200)
       ->json_is('/ok' => 1);
@@ -162,24 +98,10 @@ subtest 'index — max-level skill has no upgrade action' => sub {
 };
 
 subtest 'purchase — success deducts scrap and increases level' => sub {
-    my $dataDir = tempdir(CLEANUP => 1);
-    $ENV{MM_DATA_DIR} = $dataDir;
-    MagicMountain::Model::Season->new(file => "$dataDir/seasons.json")
-        ->create(id => 's1', label => 'Test', status => 'active', day => 1, length => 30)->save;
-
-    my $accts = MagicMountain::Model::Account->new(file => "$dataDir/accounts.json");
-    my $a = $accts->create(username => 'player'); $a->save;
-
-    my $chars = MagicMountain::Model::Character->new(file => "$dataDir/characters.json");
-    $chars->create(
-        name => 'player', account_id => $a->getCol('id'), season_id => 's1',
-        score => 0, scrap => 2000, action_points => 15, action_points_max => 15,
-    )->save;
-    my $char = $chars->find(sub { 1 })->[0];
-    my $prev_scrap = $char->getCol('scrap');
-
-    my $t = TestEnv->create_app;
-    $t->post_ok('/sessions', json => { displayName => 'player' })->status_is(200);
+    my ($t, $w) = TestWorld->create(
+        char => { scrap => 2000, ap => 15, ap_max => 15 },
+    );
+    my $prev_scrap = $w->{char}->getCol('scrap');
     my $csrf = _csrf($t);
 
     $t->post_ok('/skills/purchase' => {'X-CSRF-Token' => $csrf} => json => { skill_id => 'prospecting' })
