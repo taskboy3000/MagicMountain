@@ -1,33 +1,25 @@
 use Modern::Perl;
 use Test::More;
 
-use Test::Mojo;
-use File::Temp qw(tempdir);
-use File::Slurp qw(write_file);
 use FindBin;
 use lib ("$FindBin::Bin/../lib", "$FindBin::Bin/lib");
-use TestEnv;
+use TestWorld;
 
-use MagicMountain::Model::Account;
-use MagicMountain::Model::Season;
-use MagicMountain::Model::SeasonRecord;
+# Pre-seed an archived season + a season record for the player. The recap
+# flow reads archived seasons and SeasonRecords (not the active season), and
+# the first /game visit mints a fresh active season + character.
+my ($t, $w) = TestWorld->create(
+    username => 'alice',
+    no_char  => 1,
+    no_login => 1,   # the 'first visit' subtest performs the login
+    season   => {
+        id     => 's1', label => 'Season 1', status => 'archived',
+        day    => 30, length => 30,
+    },
+);
+my $player_id = $w->{account}->getCol('id');
 
-my $data_dir = tempdir(CLEANUP => 1);
-$ENV{MM_DATA_DIR} = $data_dir;
-
-# Pre-seed: archived season + season record for player
-MagicMountain::Model::Season->new(file => "$data_dir/seasons.json")
-    ->create(id => 's1', label => 'Season 1', status => 'archived', day => 30, length => 30)->save;
-
-# Create a player account
-my $accts = MagicMountain::Model::Account->new(file => "$data_dir/accounts.json");
-my $a = $accts->create(username => 'alice');
-$a->save;
-my $player_id = $a->getCol('id');
-
-# Create a SeasonRecord for the archived season
-my $recs = MagicMountain::Model::SeasonRecord->new(file => "$data_dir/season_records.json");
-$recs->create(
+$t->app->season_records->create(
     season_id   => 's1',
     player_id   => $player_id,
     final_score => 150,
@@ -47,10 +39,8 @@ $recs->create(
     },
 )->save;
 
-my $t = TestEnv->create_app;
-
 subtest 'unauthenticated redirects to login' => sub {
-    my $t2 = TestEnv->create_app;
+    my $t2 = TestWorld->mojo_on($t->app);
     $t2->get_ok('/season/recap?_format=fragment')
       ->status_is(302)
       ->header_like(Location => qr{/login});
@@ -118,54 +108,31 @@ subtest '/season/recap JSON endpoint' => sub {
 };
 
 subtest 'no archived seasons returns 204' => sub {
-    # Fresh data dir with no seasons at all
-    my $clean_dir = tempdir(CLEANUP => 1);
-    local $ENV{MM_DATA_DIR} = $clean_dir;
-
-    my $accts = MagicMountain::Model::Account->new(file => "$clean_dir/accounts.json");
-    my $a = $accts->create(username => 'lonely');
-    $a->save;
-
-    my $t2 = TestEnv->create_app;
-    $t2->post_ok('/sessions', json => { displayName => 'lonely' })->status_is(200);
+    # Fresh world with no seasons at all
+    my ($t2) = TestWorld->create(username => 'lonely', no_season => 1, no_char => 1);
     $t2->get_ok('/season/recap')
       ->status_is(204);
 };
 
 subtest 'specific season_id with no player record returns 204' => sub {
-    my $clean_dir = tempdir(CLEANUP => 1);
-    $ENV{MM_DATA_DIR} = $clean_dir;
-
-    # Create archived season
-    MagicMountain::Model::Season->new(file => "$clean_dir/seasons.json")
-        ->create(id => 's_other', label => 'Other', status => 'archived', day => 1, length => 30)->save;
-
-    # Player with no record
-    my $accts = MagicMountain::Model::Account->new(file => "$clean_dir/accounts.json");
-    my $a = $accts->create(username => 'norecord');
-    $a->save;
-
-    my $t2 = TestEnv->create_app;
-    $t2->post_ok('/sessions', json => { displayName => 'norecord' })->status_is(200);
+    my ($t2) = TestWorld->create(
+        username => 'norecord',
+        no_char  => 1,
+        season   => { id => 's_other', label => 'Other', status => 'archived', day => 1, length => 30 },
+    );
     $t2->get_ok('/season/recap?season_id=s_other')
       ->status_is(204);
 };
 
 subtest 'rank band uses real player count (P1.2)' => sub {
-    my $dir = tempdir(CLEANUP => 1);
-    $ENV{MM_DATA_DIR} = $dir;
-
-    MagicMountain::Model::Season->new(file => "$dir/seasons.json")
-        ->create(id => 's_big', label => 'Big Season', status => 'archived', day => 30, length => 30)->save;
-
-    my $accts = MagicMountain::Model::Account->new(file => "$dir/accounts.json");
-    my $a = $accts->create(username => 'midpack');
-    $a->save;
-
-    my $recs = MagicMountain::Model::SeasonRecord->new(file => "$dir/season_records.json");
-    $recs->create(
+    my ($t2, $w) = TestWorld->create(
+        username => 'midpack',
+        no_char  => 1,
+        season   => { id => 's_big', label => 'Big Season', status => 'archived', day => 30, length => 30 },
+    );
+    $t2->app->season_records->create(
         season_id   => 's_big',
-        player_id   => $a->getCol('id'),
+        player_id   => $w->{account}->getCol('id'),
         final_score => 90,
         final_scrap => 10,
         rank        => 6,
@@ -174,8 +141,6 @@ subtest 'rank band uses real player count (P1.2)' => sub {
         story_highlights         => { players_competing => 8 },
     )->save;
 
-    my $t2 = TestEnv->create_app;
-    $t2->post_ok('/sessions', json => { displayName => 'midpack' })->status_is(200);
     $t2->get_ok('/season/recap?_format=fragment');
     $t2->status_is(200);
     # 8 competitors, rank 6 => mid-pack. The old code hardcoded 5 players,
@@ -185,31 +150,23 @@ subtest 'rank band uses real player count (P1.2)' => sub {
 };
 
 subtest 'legacy record without players_competing derives count from archive (P1.2)' => sub {
-    my $dir = tempdir(CLEANUP => 1);
-    $ENV{MM_DATA_DIR} = $dir;
-
-    MagicMountain::Model::Season->new(file => "$dir/seasons.json")
-        ->create(id => 's_leg', label => 'Legacy Season', status => 'archived', day => 30, length => 30)->save;
-
-    my $accts = MagicMountain::Model::Account->new(file => "$dir/accounts.json");
-    my $a = $accts->create(username => 'vet');
-    $a->save;
-
-    my $recs = MagicMountain::Model::SeasonRecord->new(file => "$dir/season_records.json");
-    # Pre-fix record: no players_competing in highlights, rank 1 of 1.
-    $recs->create(
+    my ($t2, $w) = TestWorld->create(
+        username => 'vet',
+        no_char  => 1,
+        season   => { id => 's_leg', label => 'Legacy Season', status => 'archived', day => 30, length => 30 },
+    );
+    $t2->app->season_records->create(
         season_id   => 's_leg',
-        player_id   => $a->getCol('id'),
+        player_id   => $w->{account}->getCol('id'),
         final_score => 40,
         final_scrap => 5,
         rank        => 1,
         faction_standing_snapshot => {},
         skills_snapshot          => {},
+        # Pre-fix record: no players_competing in highlights, rank 1 of 1.
         story_highlights         => { total_sales => 0 },
     )->save;
 
-    my $t2 = TestEnv->create_app;
-    $t2->post_ok('/sessions', json => { displayName => 'vet' })->status_is(200);
     $t2->get_ok('/season/recap?_format=fragment');
     $t2->status_is(200);
     # Derived count = 1 archived record for this season => rank 1 is top.
