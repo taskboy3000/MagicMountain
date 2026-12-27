@@ -5,8 +5,9 @@
 **Goal:** make gameplay adjustments (D1 push-loop tension, D2 negotiation
 reachability, future balance work) safe: a fast test bed, contract coverage
 on the interfaces gameplay changes touch, and a suite that survives refactors.
-**Resume here:** Layer 3 (3.1 TestWorld builder first — it makes every
-subsequent test edit cheaper), then the F1–F5 follow-ups.
+**Resume here:** `docs/plan_test_bed_layer3_context.md` — verified ground
+truth (git state, suite baseline, fixture/internals counts, gotchas) and the
+step-by-step resume checklist for Layer 3 (3.1 TestWorld builder first).
 
 Evidence base: `docs/review/ACTION_ITEMS.md` (P4.x, P5.x) and
 `docs/review/02b-test-suite-synthesis.md`. Facts below re-verified 2026-12-26:
