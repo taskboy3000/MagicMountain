@@ -1,15 +1,11 @@
 use Modern::Perl;
 use Test::More;
-use Test::Mojo;
 use File::Temp qw(tempdir);
 use File::Find;
 use FindBin;
 use lib ("$FindBin::Bin/../lib", "$FindBin::Bin/lib");
-use TestEnv;
+use TestWorld;
 
-use MagicMountain::Model::Account;
-use MagicMountain::Model::Character;
-use MagicMountain::Model::Season;
 use MagicMountain::Model::ShedItem;
 use MagicMountain::Service::Market;
 
@@ -41,82 +37,28 @@ use MagicMountain::Service::Market;
 #     subtest pins the actual contract: player UI sees ranges/labels.
 
 # ── Fixture ──────────────────────────────────────────────────────────
-# One app + account + character (+ optional shed items) per tempdir,
-# following the ap_ownership.t/_setup pattern. Subtests that share $w
-# share one app boot; destructive subtests (rollover, finalization) get
-# their own world.
+# One app + account + character (+ optional shed items) per tempdir via
+# the shared TestWorld builder. Subtests that share $w share one app
+# boot; destructive subtests (rollover, finalization) get their own world.
 
 sub _world {
     my %opts = @_;
-    my $name   = $opts{username} // 'player';
-    my $dataDir = tempdir(CLEANUP => 1);
-    $ENV{MM_DATA_DIR} = $dataDir;
-
-    MagicMountain::Model::Season->new(file => "$dataDir/seasons.json")
-        ->create(
-            id => 's1', label => 'Test', status => 'active',
-            day => $opts{day} // 1, length => $opts{length} // 30,
-            faction_state => {
-                syndicate => {
-                    # Nonzero so the day-1 climate has a dominant
-                    # faction (a zero-influence world trips an
-                    # uninitialized-leader warning in Crier).
-                    influence => 5, artifacts_received => 0,
-                    intake_by_trait => {}, daily_intake => 0,
-                    days_since_purchase => 0, name => 'The Syndicate',
-                },
-            },
-        )->save;
-
-    my $accts = MagicMountain::Model::Account->new(file => "$dataDir/accounts.json");
-    my $a = $accts->create(username => $name);
-    $a->save;
-
-    my $chars = MagicMountain::Model::Character->new(file => "$dataDir/characters.json");
-    $chars->create(
-        name => $name, account_id => $a->getCol('id'), season_id => 's1',
-        score => $opts{score} // 0, scrap => $opts{scrap} // 0,
-        action_points => $opts{ap} // 15, action_points_max => $opts{ap_max} // 15,
-        is_bot => $opts{is_bot} // 0,
-    )->save;
-
-    if ($opts{shed_items}) {
-        my ($char) = @{ $chars->find(sub { $_[0]->{account_id} eq $a->getCol('id') }) };
-        my $shed = MagicMountain::Model::ShedItem->new(file => "$dataDir/shed.json");
-        for my $i (1 .. $opts{shed_items}) {
-            $shed->create(
-                char_id => $char->getCol('id'), artifact_id => "thermal_box_001",
-                original_value => 20, decayed_value => 20,
-                condition => 'fresh', days_in_shed => 0,
-                instability => 0, stage => 'stable', push_count => 0,
-                has_evolved => 0, behaviors => ['thermal'],
-                estimated_value_min => 16, estimated_value_max => 24,
-            )->save;
-        }
-    }
-
-    my $t = TestEnv->create_app;
-    $t->app->log->level('fatal');
-    $t->post_ok('/sessions', json => { displayName => $name })->status_is(200);
-    return ($t, { dataDir => $dataDir, account => $a });
+    my ($t, $w) = TestWorld->create(
+        username   => $opts{username} // 'player',
+        season     => { day => $opts{day} // 1, length => $opts{length} // 30 },
+        char       => {
+            score  => $opts{score}  // 0,
+            scrap  => $opts{scrap}  // 0,
+            ap     => $opts{ap}     // 15,
+            ap_max => $opts{ap_max} // 15,
+            is_bot => $opts{is_bot} // 0,
+        },
+        ($opts{shed_items} ? (shed_items => $opts{shed_items}) : ()),
+    );
+    return ($t, $w);
 }
 
 sub _csrf { my $t = shift; $t->tx->res->json->{csrf_token} // '' }
-
-# A second browser against the SAME app (fresh cookie jar), with the
-# same Accept hook TestEnv installs — without it, respond_to() cannot
-# negotiate the JSON clauses and the route answers 204.
-sub _mojo_on {
-    my ($app) = @_;
-    my $t2 = Test::Mojo->new($app);
-    $t2->app->log->level('fatal');
-    $t2->ua->on(start => sub {
-        my ($ua, $tx) = @_;
-        my $ct = $tx->req->headers->content_type // '';
-        $tx->req->headers->accept('application/json') if $ct eq 'application/json';
-    });
-    return $t2;
-}
 
 # The CSRF token rides along on every 200 activity response, but error
 # responses (409 etc.) omit it — so a stale _csrf() read can hand back
@@ -799,7 +741,7 @@ subtest '§7.12 one main JSONL transcript; every event flows through it' => sub 
     # Bots log in with the service token: a bot character without it is
     # refused (403 'Bot account' in _build_session), the token path is
     # how the real bot-turn authenticates.
-    my $bt = _mojo_on($app);
+    my $bt = TestWorld->mojo_on($app);
     my $svc_token = $app->config->{bot_service_token} // '';
     ok(length $svc_token, 'bot service token configured');
     $bt->post_ok('/sessions' => {'X-Bot-Service-Token' => $svc_token}
@@ -814,7 +756,7 @@ subtest '§7.12 one main JSONL transcript; every event flows through it' => sub 
     ok($bot_start, 'bot action logged to the main transcript with is_bot=1');
 
     # Exactly one transcript file per data dir — no transcript_bots.jsonl.
-    my @transcript_files = grep { /transcript.*\.jsonl$/ } glob("$w->{dataDir}/*.jsonl");
+    my @transcript_files = grep { /transcript.*\.jsonl$/ } glob("$w->{data_dir}/*.jsonl");
     is(scalar @transcript_files, 1,
         'exactly one transcript file exists (main transcript only)');
 };
@@ -857,7 +799,7 @@ subtest '§7.14 display names are unique' => sub {
     # Logging in twice with the same display name resolves to ONE
     # account: the second login is the same playerId, and the accounts
     # table holds exactly one row for the name.
-    my $t2 = _mojo_on($t->app);
+    my $t2 = TestWorld->mojo_on($t->app);
     $t2->post_ok('/sessions', json => { displayName => 'dupe-player' })->status_is(200);
     my $first_id = $t2->tx->res->json->{player}{id};
     ok($first_id, 'first login created an account');
@@ -874,7 +816,7 @@ subtest '§7.14 display names are unique' => sub {
 subtest '§7.14 sessions are enforced server-side' => sub {
     # Without a session cookie, a write route is refused — JSON clients
     # get 401, never a silent pass.
-    my $t2 = _mojo_on($t->app);
+    my $t2 = TestWorld->mojo_on($t->app);
     $t2->post_ok('/market/begin', json => {})
       ->status_is(401)
       ->json_is('/error' => 'Not logged in');
