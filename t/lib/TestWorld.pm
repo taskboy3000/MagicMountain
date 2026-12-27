@@ -32,8 +32,10 @@ use Modern::Perl;
 #
 # Options (all optional):
 #   username    string    account username AND character name (default 'player')
-#   season      hashref   { day => 1, length => 30, label => 'Test',
-#                           faction_state => {...} } overrides
+#   season      hashref   season columns merged over the defaults
+#                         (day, length, label, faction_state,
+#                         faction_climate, crier_message, ...); any
+#                         season column can be set or overridden
 #   char        hashref   { score => 0, scrap => 0, ap => 20, ap_max => 20,
 #                           onboarding => 0, is_bot => 0,
 #                           bot_profile_id, cols => { extra columns } }
@@ -108,19 +110,21 @@ sub create {
 
     # ── Season ─────────────────────────────────────────────────────────
     # no_season => 1 skips the season fixture (tests the season
-    # auto-creation path, e.g. game_web pioneer). The model handle is
-    # still created lazily so callers can boot against an empty dir.
-    my $season_opts = $opts{season} // {};
+    # auto-creation path, e.g. game_web pioneer). The caller's `season`
+    # hashref is merged OVER the defaults, so any season column can be
+    # set or overridden (day, length, label, faction_state,
+    # faction_climate, crier_message, ...).
+    my $season_cols = $opts{season} // {};
     my $seasons = MagicMountain::Model::Season->new(file => "$data_dir/seasons.json");
     my $season;
     if (!$opts{no_season}) {
-        $season = $seasons->create(
-            id       => 's1',
-            label    => $season_opts->{label}  // 'Test',
-            status   => 'active',
-            day      => $season_opts->{day}    // 1,
-            length   => $season_opts->{length} // 30,
-            faction_state => $season_opts->{faction_state} // {
+        my %defaults = (
+            id      => 's1',
+            label   => 'Test',
+            status  => 'active',
+            day     => 1,
+            length  => 30,
+            faction_state => {
                 syndicate => {
                     # Nonzero so the day-1 climate has a dominant faction
                     # (a zero-influence world trips an uninitialized-leader
@@ -131,6 +135,7 @@ sub create {
                 },
             },
         );
+        $season = $seasons->create(%defaults, %$season_cols);
         $season->save;
     }
 

@@ -1,59 +1,27 @@
 use Modern::Perl;
 use Test::More;
 
-use Test::Mojo;
-use File::Temp qw(tempdir);
 use FindBin;
 use lib ("$FindBin::Bin/../lib", "$FindBin::Bin/lib");
-use TestEnv;
+use TestWorld;
 
-use MagicMountain::Model::Account;
-use MagicMountain::Model::Character;
-use MagicMountain::Model::ShedItem;
-use MagicMountain::Model::Season;
-
-sub setup {
-    my $dataDir = tempdir(CLEANUP => 1);
-    $ENV{MM_DATA_DIR} = $dataDir;
-
-    MagicMountain::Model::Season->new(file => "$dataDir/seasons.json")
-        ->create(id => 's1', label => 'Test', status => 'active', day => 1, length => 30)->save;
-
-    my $accts = MagicMountain::Model::Account->new(file => "$dataDir/accounts.json");
-    my $a = $accts->create(username => 'player');
-    $a->save;
-
-    my $chars = MagicMountain::Model::Character->new(file => "$dataDir/characters.json");
-    $chars->create(
-        name => 'player', account_id => $a->getCol('id'), season_id => 's1',
-        score => 0, scrap => 0, action_points => 15, action_points_max => 15,
-        skill_prospecting => 1,
-    )->save;
-
-    return $dataDir;
-}
-
-sub add_shed_item {
-    my ($dataDir, $char_id) = @_;
-    my $shed = MagicMountain::Model::ShedItem->new(file => "$dataDir/shed.json");
-    $shed->create(
-        char_id => $char_id, artifact_id => 'test_cog',
-        original_value => 10, decayed_value => 10,
-        condition => 'fresh', days_in_shed => 0,
-        instability => 0, stage => 'stable', push_count => 0,
-        has_evolved => 0, behaviors => ['thermal'],
-        estimated_value_min => 8, estimated_value_max => 12,
-    )->save;
+# Standard fixture: player with skill_prospecting 1, AP 15, plus one
+# test_cog shed item (the shed_available advisory needs stock).
+sub world {
+    my (%opts) = @_;
+    return TestWorld->create(
+        char => { ap => 15, ap_max => 15, cols => { skill_prospecting => 1 } },
+        shed => [ {
+            artifact_id => 'test_cog',
+            original_value => 10, decayed_value => 10,
+            estimated_value_min => 8, estimated_value_max => 12,
+        } ],
+        %opts,
+    );
 }
 
 subtest 'JSON — shed + AP available shows suggestions' => sub {
-    my $dataDir = setup;
-    my $chars = MagicMountain::Model::Character->new(file => "$dataDir/characters.json");
-    my $char = $chars->find(sub { 1 })->[0];
-    add_shed_item($dataDir, $char->getCol('id'));
-
-    my $t = TestEnv->create_app;
-    $t->post_ok('/sessions', json => { displayName => 'player' })->status_is(200);
+    my ($t) = world();
 
     $t->get_ok('/home')
       ->status_is(200)
@@ -68,24 +36,10 @@ subtest 'JSON — shed + AP available shows suggestions' => sub {
 };
 
 subtest 'JSON — no shed + no AP shows idle suggestion' => sub {
-    my $dataDir = tempdir(CLEANUP => 1);
-    $ENV{MM_DATA_DIR} = $dataDir;
-
-    MagicMountain::Model::Season->new(file => "$dataDir/seasons.json")
-        ->create(id => 's1', label => 'Test', status => 'active', day => 1, length => 30)->save;
-
-    my $accts = MagicMountain::Model::Account->new(file => "$dataDir/accounts.json");
-    my $a = $accts->create(username => 'tired');
-    $a->save;
-
-    my $chars = MagicMountain::Model::Character->new(file => "$dataDir/characters.json");
-    $chars->create(
-        name => 'tired', account_id => $a->getCol('id'), season_id => 's1',
-        score => 0, scrap => 0, action_points => 0, action_points_max => 15,
-    )->save;
-
-    my $t = TestEnv->create_app;
-    $t->post_ok('/sessions', json => { displayName => 'tired' })->status_is(200);
+    my ($t) = TestWorld->create(
+        username => 'tired',
+        char     => { ap => 0, ap_max => 15 },
+    );
 
     $t->get_ok('/home')
       ->status_is(200)
@@ -99,27 +53,15 @@ subtest 'JSON — no shed + no AP shows idle suggestion' => sub {
 };
 
 subtest 'JSON — shed + no AP shows no_ap_with_shed suggestion' => sub {
-    my $dataDir = tempdir(CLEANUP => 1);
-    $ENV{MM_DATA_DIR} = $dataDir;
-
-    MagicMountain::Model::Season->new(file => "$dataDir/seasons.json")
-        ->create(id => 's1', label => 'Test', status => 'active', day => 1, length => 30)->save;
-
-    my $accts = MagicMountain::Model::Account->new(file => "$dataDir/accounts.json");
-    my $a = $accts->create(username => 'stocked');
-    $a->save;
-
-    my $chars = MagicMountain::Model::Character->new(file => "$dataDir/characters.json");
-    $chars->create(
-        name => 'stocked', account_id => $a->getCol('id'), season_id => 's1',
-        score => 0, scrap => 0, action_points => 0, action_points_max => 15,
-    )->save;
-
-    my $char = $chars->find(sub { 1 })->[0];
-    add_shed_item($dataDir, $char->getCol('id'));
-
-    my $t = TestEnv->create_app;
-    $t->post_ok('/sessions', json => { displayName => 'stocked' })->status_is(200);
+    my ($t) = TestWorld->create(
+        username   => 'stocked',
+        char       => { ap => 0, ap_max => 15 },
+        shed       => [ {
+            artifact_id => 'test_cog',
+            original_value => 10, decayed_value => 10,
+            estimated_value_min => 8, estimated_value_max => 12,
+        } ],
+    );
 
     $t->get_ok('/home')
       ->status_is(200)
@@ -133,27 +75,16 @@ subtest 'JSON — shed + no AP shows no_ap_with_shed suggestion' => sub {
 };
 
 subtest 'JSON — season end shows season_end suggestion' => sub {
-    my $dataDir = tempdir(CLEANUP => 1);
-    $ENV{MM_DATA_DIR} = $dataDir;
-
-    MagicMountain::Model::Season->new(file => "$dataDir/seasons.json")
-        ->create(id => 's1', label => 'Test', status => 'active', day => 28, length => 30)->save;
-
-    my $accts = MagicMountain::Model::Account->new(file => "$dataDir/accounts.json");
-    my $a = $accts->create(username => 'closer');
-    $a->save;
-
-    my $chars = MagicMountain::Model::Character->new(file => "$dataDir/characters.json");
-    $chars->create(
-        name => 'closer', account_id => $a->getCol('id'), season_id => 's1',
-        score => 0, scrap => 0, action_points => 15, action_points_max => 15,
-    )->save;
-
-    my $char = $chars->find(sub { 1 })->[0];
-    add_shed_item($dataDir, $char->getCol('id'));
-
-    my $t = TestEnv->create_app;
-    $t->post_ok('/sessions', json => { displayName => 'closer' })->status_is(200);
+    my ($t) = TestWorld->create(
+        username   => 'closer',
+        season     => { day => 28 },
+        char       => { ap => 15, ap_max => 15 },
+        shed       => [ {
+            artifact_id => 'test_cog',
+            original_value => 10, decayed_value => 10,
+            estimated_value_min => 8, estimated_value_max => 12,
+        } ],
+    );
 
     $t->get_ok('/home')
       ->status_is(200)
@@ -167,38 +98,21 @@ subtest 'JSON — season end shows season_end suggestion' => sub {
 };
 
 subtest 'JSON — faction hunger suggestion appears when days_since_purchase >= 3' => sub {
-    my $dataDir = tempdir(CLEANUP => 1);
-    $ENV{MM_DATA_DIR} = $dataDir;
-
-    MagicMountain::Model::Season->new(file => "$dataDir/seasons.json")
-        ->create(id => 's1', label => 'Test', status => 'active', day => 10, length => 30,
+    my ($t) = TestWorld->create(
+        username   => 'hungry_faction',
+        season     => {
+            day => 10,
             faction_state => {
                 syndicate => { name => 'Syndicate', days_since_purchase => 4 },
-            })->save;
-
-    my $accts = MagicMountain::Model::Account->new(file => "$dataDir/accounts.json");
-    my $a = $accts->create(username => 'hungry_faction');
-    $a->save;
-
-    my $chars = MagicMountain::Model::Character->new(file => "$dataDir/characters.json");
-    $chars->create(
-        name => 'hungry_faction', account_id => $a->getCol('id'), season_id => 's1',
-        score => 0, scrap => 0, action_points => 15, action_points_max => 15,
-    )->save;
-
-    my $char = $chars->find(sub { 1 })->[0];
-    my $shed = MagicMountain::Model::ShedItem->new(file => "$dataDir/shed.json");
-    $shed->create(
-        char_id => $char->getCol('id'), artifact_id => 'test_cog',
-        original_value => 10, decayed_value => 10,
-        condition => 'fresh', days_in_shed => 0,
-        instability => 0, stage => 'stable', push_count => 0,
-        has_evolved => 0, behaviors => ['thermal'],
-        estimated_value_min => 8, estimated_value_max => 12,
-    )->save;
-
-    my $t = TestEnv->create_app;
-    $t->post_ok('/sessions', json => { displayName => 'hungry_faction' })->status_is(200);
+            },
+        },
+        char       => { ap => 15, ap_max => 15 },
+        shed       => [ {
+            artifact_id => 'test_cog',
+            original_value => 10, decayed_value => 10,
+            estimated_value_min => 8, estimated_value_max => 12,
+        } ],
+    );
 
     $t->get_ok('/home')
       ->status_is(200)
@@ -212,13 +126,7 @@ subtest 'JSON — faction hunger suggestion appears when days_since_purchase >= 
 };
 
 subtest 'fragment — renders dashboard with advisory text' => sub {
-    my $dataDir = setup;
-    my $chars = MagicMountain::Model::Character->new(file => "$dataDir/characters.json");
-    my $char = $chars->find(sub { 1 })->[0];
-    add_shed_item($dataDir, $char->getCol('id'));
-
-    my $t = TestEnv->create_app;
-    $t->post_ok('/sessions', json => { displayName => 'player' })->status_is(200);
+    my ($t) = world();
 
     $t->get_ok('/home?_format=fragment')
       ->status_is(200)
@@ -230,37 +138,28 @@ subtest 'fragment — renders dashboard with advisory text' => sub {
 };
 
 subtest 'fragment — climate premium badge in salvage ledger' => sub {
-    my $dataDir = setup;
-    my $chars = MagicMountain::Model::Character->new(file => "$dataDir/characters.json");
-    my $char = $chars->find(sub { 1 })->[0];
-    add_shed_item($dataDir, $char->getCol('id'));
-
-    # Give item a climate-matching behavior
-    my $shed = MagicMountain::Model::ShedItem->new(file => "$dataDir/shed.json");
-    $shed->load;
-    my $it = $shed->find(sub { 1 })->[0];
-    $it->setCol('behaviors', ['thermal']);
-    $it->save;
-
-    # Set climate with buyer_trait_biases matching "thermal"
-    my $season = MagicMountain::Model::Season->new(file => "$dataDir/seasons.json");
-    $season->load;
-    my $s = $season->find(sub { 1 })->[0];
-    $s->setCol('faction_climate', {
-        dominant_faction_name => 'TestFaction',
-        intensity_label => 'Mild',
-        intensity => 1,
-        market => {
-            buyer_trait_biases => { thermal => 1, volatile => 1 },
-            market_summary => 'Testing',
+    my ($t) = TestWorld->create(
+        char   => { ap => 15, ap_max => 15, cols => { skill_prospecting => 1 } },
+        season => {
+            faction_climate => {
+                dominant_faction_name => 'TestFaction',
+                intensity_label => 'Mild',
+                intensity => 1,
+                market => {
+                    buyer_trait_biases => { thermal => 1, volatile => 1 },
+                    market_summary => 'Testing',
+                },
+                town_crier => { hint => 'test' },
+                finds_summary => 'Strong boost: thermal, volatile.',
+            },
         },
-        town_crier => { hint => 'test' },
-        finds_summary => 'Strong boost: thermal, volatile.',
-    });
-    $s->save;
-
-    my $t = TestEnv->create_app;
-    $t->post_ok('/sessions', json => { displayName => 'player' })->status_is(200);
+        shed   => [ {
+            artifact_id => 'test_cog',
+            original_value => 10, decayed_value => 10,
+            behaviors  => ['thermal'],
+            estimated_value_min => 8, estimated_value_max => 12,
+        } ],
+    );
     $t->get_ok('/home?_format=fragment')->status_is(200);
     my $html = $t->tx->res->body;
     like($html, qr/mm-text-amber/, 'home shed premium badge class present');
@@ -269,34 +168,16 @@ subtest 'fragment — climate premium badge in salvage ledger' => sub {
 };
 
 subtest 'fragment — tags gated when skill_prospecting=0' => sub {
-    my $dataDir = tempdir(CLEANUP => 1);
-    $ENV{MM_DATA_DIR} = $dataDir;
-
-    MagicMountain::Model::Season->new(file => "$dataDir/seasons.json")
-        ->create(id => 's1', label => 'Test', status => 'active', day => 1, length => 30)->save;
-
-    my $accts = MagicMountain::Model::Account->new(file => "$dataDir/accounts.json");
-    my $a = $accts->create(username => 'rookie'); $a->save;
-
-    my $chars = MagicMountain::Model::Character->new(file => "$dataDir/characters.json");
-    $chars->create(
-        name => 'rookie', account_id => $a->getCol('id'), season_id => 's1',
-        score => 0, scrap => 0, action_points => 15, action_points_max => 15,
-        skill_prospecting => 0,
-    )->save;
-
-    my $char = $chars->find(sub { 1 })->[0];
-    my $shed = MagicMountain::Model::ShedItem->new(file => "$dataDir/shed.json");
-    $shed->create(
-        char_id => $char->getCol('id'), artifact_id => 'test_cog',
-        original_value => 10, decayed_value => 10, condition => 'fresh',
-        days_in_shed => 0, instability => 0, stage => 'stable', push_count => 0,
-        has_evolved => 0, behaviors => ['thermal'],
-        estimated_value_min => 8, estimated_value_max => 12,
-    )->save;
-
-    my $t = TestEnv->create_app;
-    $t->post_ok('/sessions', json => { displayName => 'rookie' })->status_is(200);
+    my ($t) = TestWorld->create(
+        username => 'rookie',
+        char     => { ap => 15, ap_max => 15, cols => { skill_prospecting => 0 } },
+        shed     => [ {
+            artifact_id => 'test_cog',
+            original_value => 10, decayed_value => 10,
+            behaviors  => ['thermal'],
+            estimated_value_min => 8, estimated_value_max => 12,
+        } ],
+    );
     $t->get_ok('/home?_format=fragment')->status_is(200);
     my $html = $t->tx->res->body;
     like($html, qr/\b-\b/, 'gated tags show dash placeholder');
@@ -304,36 +185,19 @@ subtest 'fragment — tags gated when skill_prospecting=0' => sub {
 };
 
 subtest 'fragment — climate card PROSPECT REPORT visible when skill_prospecting=0' => sub {
-    my $dataDir = tempdir(CLEANUP => 1);
-    $ENV{MM_DATA_DIR} = $dataDir;
-
-    MagicMountain::Model::Season->new(file => "$dataDir/seasons.json")
-        ->create(id => 's1', label => 'Test', status => 'active', day => 1, length => 30)->save;
-
-    my $season = MagicMountain::Model::Season->new(file => "$dataDir/seasons.json");
-    $season->load;
-    my $s = $season->find(sub { 1 })->[0];
-    $s->setCol('faction_climate', {
-        dominant_faction_name => 'Syndicate',
-        intensity_label => 'Mild', intensity => 1,
-        market => { buyer_trait_biases => { volatile => 1 }, market_summary => 'Test' },
-        town_crier => { hint => 'test' },
-        finds_summary => 'Strong boost: thermal, storage.',
-    });
-    $s->save;
-
-    my $accts = MagicMountain::Model::Account->new(file => "$dataDir/accounts.json");
-    my $a = $accts->create(username => 'rookie2'); $a->save;
-
-    my $chars = MagicMountain::Model::Character->new(file => "$dataDir/characters.json");
-    $chars->create(
-        name => 'rookie2', account_id => $a->getCol('id'), season_id => 's1',
-        score => 0, scrap => 0, action_points => 15, action_points_max => 15,
-        skill_prospecting => 0,
-    )->save;
-
-    my $t = TestEnv->create_app;
-    $t->post_ok('/sessions', json => { displayName => 'rookie2' })->status_is(200);
+    my ($t) = TestWorld->create(
+        username => 'rookie2',
+        char     => { ap => 15, ap_max => 15, cols => { skill_prospecting => 0 } },
+        season   => {
+            faction_climate => {
+                dominant_faction_name => 'Syndicate',
+                intensity_label => 'Mild', intensity => 1,
+                market => { buyer_trait_biases => { volatile => 1 }, market_summary => 'Test' },
+                town_crier => { hint => 'test' },
+                finds_summary => 'Strong boost: thermal, storage.',
+            },
+        },
+    );
     $t->get_ok('/home?_format=fragment')->status_is(200);
     my $html = $t->tx->res->body;
     like($html, qr/PROSPECT REPORT:/, 'climate card shows PROSPECT REPORT heading');
@@ -342,36 +206,19 @@ subtest 'fragment — climate card PROSPECT REPORT visible when skill_prospectin
 };
 
 subtest 'fragment — finds fallback when finds_summary missing' => sub {
-    my $dataDir = tempdir(CLEANUP => 1);
-    $ENV{MM_DATA_DIR} = $dataDir;
-
-    MagicMountain::Model::Season->new(file => "$dataDir/seasons.json")
-        ->create(id => 's1', label => 'Test', status => 'active', day => 1, length => 30)->save;
-
-    my $season = MagicMountain::Model::Season->new(file => "$dataDir/seasons.json");
-    $season->load;
-    my $s = $season->find(sub { 1 })->[0];
-    $s->setCol('faction_climate', {
-        dominant_faction_name => 'Syndicate',
-        intensity_label => 'Mild', intensity => 1,
-        market => { buyer_trait_biases => { volatile => 1 }, market_summary => 'Test' },
-        town_crier => { hint => 'test' },
-        # no finds_summary — simulates pre-existing data after deploy
-    });
-    $s->save;
-
-    my $accts = MagicMountain::Model::Account->new(file => "$dataDir/accounts.json");
-    my $a = $accts->create(username => 'rookie3'); $a->save;
-
-    my $chars = MagicMountain::Model::Character->new(file => "$dataDir/characters.json");
-    $chars->create(
-        name => 'rookie3', account_id => $a->getCol('id'), season_id => 's1',
-        score => 0, scrap => 0, action_points => 15, action_points_max => 15,
-        skill_prospecting => 0,
-    )->save;
-
-    my $t = TestEnv->create_app;
-    $t->post_ok('/sessions', json => { displayName => 'rookie3' })->status_is(200);
+    my ($t) = TestWorld->create(
+        username => 'rookie3',
+        char     => { ap => 15, ap_max => 15, cols => { skill_prospecting => 0 } },
+        season   => {
+            faction_climate => {
+                dominant_faction_name => 'Syndicate',
+                intensity_label => 'Mild', intensity => 1,
+                market => { buyer_trait_biases => { volatile => 1 }, market_summary => 'Test' },
+                town_crier => { hint => 'test' },
+                # no finds_summary — simulates pre-existing data after deploy
+            },
+        },
+    );
     $t->get_ok('/home?_format=fragment')->status_is(200);
     my $html = $t->tx->res->body;
     like($html, qr/Climate recalibrating/,
@@ -379,37 +226,20 @@ subtest 'fragment — finds fallback when finds_summary missing' => sub {
 };
 
 subtest 'fragment — BAZAAR REPORT still renders narrative crier text' => sub {
-    my $dataDir = tempdir(CLEANUP => 1);
-    $ENV{MM_DATA_DIR} = $dataDir;
-
-    MagicMountain::Model::Season->new(file => "$dataDir/seasons.json")
-        ->create(id => 's1', label => 'Test', status => 'active', day => 1, length => 30)->save;
-
-    my $season = MagicMountain::Model::Season->new(file => "$dataDir/seasons.json");
-    $season->load;
-    my $s = $season->find(sub { 1 })->[0];
-    $s->setCol('crier_message', 'Roads Belong to Fast Money — Expect rush traffic.');
-    $s->setCol('faction_climate', {
-        dominant_faction_name => 'Syndicate',
-        intensity_label => 'Mild', intensity => 1,
-        market => { buyer_trait_biases => { volatile => 1 }, market_summary => 'Test' },
-        town_crier => { hint => 'test' },
-        finds_summary => 'Strong boost: thermal.',
-    });
-    $s->save;
-
-    my $accts = MagicMountain::Model::Account->new(file => "$dataDir/accounts.json");
-    my $a = $accts->create(username => 'rookie4'); $a->save;
-
-    my $chars = MagicMountain::Model::Character->new(file => "$dataDir/characters.json");
-    $chars->create(
-        name => 'rookie4', account_id => $a->getCol('id'), season_id => 's1',
-        score => 0, scrap => 0, action_points => 15, action_points_max => 15,
-        skill_prospecting => 0,
-    )->save;
-
-    my $t = TestEnv->create_app;
-    $t->post_ok('/sessions', json => { displayName => 'rookie4' })->status_is(200);
+    my ($t) = TestWorld->create(
+        username => 'rookie4',
+        char     => { ap => 15, ap_max => 15, cols => { skill_prospecting => 0 } },
+        season   => {
+            crier_message => 'Roads Belong to Fast Money — Expect rush traffic.',
+            faction_climate => {
+                dominant_faction_name => 'Syndicate',
+                intensity_label => 'Mild', intensity => 1,
+                market => { buyer_trait_biases => { volatile => 1 }, market_summary => 'Test' },
+                town_crier => { hint => 'test' },
+                finds_summary => 'Strong boost: thermal.',
+            },
+        },
+    );
     $t->get_ok('/home?_format=fragment')->status_is(200);
     my $html = $t->tx->res->body;
     like($html, qr/Roads Belong to Fast Money/,
