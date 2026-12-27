@@ -2,8 +2,10 @@
 
 **Status:** approved direction 2026-12-26; Layer 1, and Layer 2 (2.1
 `c7b2a86`, 2.3 `7dae6a3`, 2.2 + 2.4 `c23a8a2`) done; Layer 3 in progress —
-3.1 TestWorld builder landed, 23 web-test files migrated, suite green
-(87 files / 1,285 tests); 3.1 done-when pending four stragglers (see 3.1).
+3.1 TestWorld builder landed, 25 web-test files migrated, suite green
+(87 files / 1,285 tests); 3.1 done-when pending three user decisions
+(season_end_web placeholder, ap_ownership TestCharacter stub, session/auth
+scope — see 3.1).
 **Goal:** make gameplay adjustments (D1 push-loop tension, D2 negotiation
 reachability, future balance work) safe: a fast test bed, contract coverage
 on the interfaces gameplay changes touch, and a suite that survives refactors.
@@ -226,14 +228,15 @@ separate change needing `/arch-review` (same pattern as F1).
   controller_web, market_show_web, reference_web, stand_pat_web,
   leaderboard, faction_stars, player_web, prospecting_web, shed_web,
   skills_web, advisories_suggestion, pawn_broker_view, result_web,
-  market_visit_web, season_recap. Full suite green after migration: 87
-  files / 1,285 tests. **Remaining to meet done-when:** four web tests
-  still hand-roll the full setup — `pawn_ap_exhaustion.t`,
-  `pawn_controller.t`, `season_end_web.t` (flat scripts; migrate to
-  TestWorld + post-boot activity/season seeding), and `ap_ownership.t`
-  (12 subtests; mixes the transient `TestCharacter` stub with hand-rolled
+  market_visit_web, season_recap, pawn_ap_exhaustion, pawn_controller.
+  Full suite green after migration: 87 files / 1,285 tests.
+  **Remaining to meet done-when:** `season_end_web.t` is a placeholder —
+  its only test subtest is commented out (the web season/end route is CLI
+  only), so it hand-rolls setup for a test that asserts nothing; decide
+  whether to delete it, revive it, or leave it. `ap_ownership.t` (12
+  subtests) mixes the transient `TestCharacter` stub with hand-rolled
   models — needs a decision on whether the stub counts as "hand-rolled
-  setup"). Session/auth files (`session*.t`, `pvp_web.t`, `init.t`,
+  setup". Session/auth files (`session*.t`, `pvp_web.t`, `init.t`,
   `skill_training.t`, `create_season.t`) boot an app but don't seed the
   full account/character/season fixture; confirm whether they fall in
   scope.

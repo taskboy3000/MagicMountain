@@ -106,13 +106,13 @@ Defaults: AP 20/20, onboarding 0, day 1, length 30, season id 's1',
 syndicate influence 5, default shed profile `thermal_box_001` value 20
 estimates 16–24 behaviors ['thermal'].
 
-**Migrated (23):** sim_parity, gameplay_invariants, contract_response_shape,
+**Migrated (25):** sim_parity, gameplay_invariants, contract_response_shape,
 contract_actions, game_web, home_web, nav_web, fragment_web, controller_web,
 market_show_web, reference_web, stand_pat_web, leaderboard, faction_stars,
 player_web, prospecting_web, shed_web, skills_web, advisories_suggestion,
-pawn_broker_view, result_web, market_visit_web, season_recap. Full suite
-green after migration: **87 files / 1,285 tests** (~189 s this run; host
-timing varies).
+pawn_broker_view, result_web, market_visit_web, season_recap,
+pawn_ap_exhaustion, pawn_controller. Full suite green after migration:
+**87 files / 1,285 tests** (~176 s this run; host timing varies).
 
 **Gotchas learned during migration:**
 
@@ -140,27 +140,24 @@ timing varies).
   `pending_activity_id`/`result` (matches old test behavior).
 
 **Remaining to meet done-when** ("no web test hand-rolls app/account/
-character/season setup"):
+character/season setup") — all three need a user decision:
 
-- `t/pawn_ap_exhaustion.t` — flat script; full setup + a pending pawn
-  Activity. Migrate: TestWorld (banned-trait climate, ap 0, current_view
-  pawn, restricted shed item) + post-boot activity seeding via
-  `$t->app->activities`.
-- `t/pawn_controller.t` — flat script + 1 subtest; unauthenticated test at
-  top, then full setup. Same shape as pawn_ap_exhaustion.
-- `t/season_end_web.t` — flat script; sets `MM_SKIP_SEASON_CHECK`, season
-  day 15. Migrate via the `season` option (day/status) + the env var.
+- `t/season_end_web.t` — **placeholder**: its only test subtest
+  ('end season via web') is commented out because the web season/end route
+  is CLI-only, so the file hand-rolls a world (season day 15, `MM_SKIP_
+  SEASON_CHECK`, a character whose `account_id` is the literal 'a1') for a
+  test that asserts nothing. Options: delete it, revive the commented test
+  against TestWorld, or leave it. Don't migrate blindly.
 - `t/ap_ownership.t` — 12 subtests, 297 lines; mixes the transient
   `TestCharacter` stub (`t/lib/TestCharacter.pm`, in-memory, no persistence)
-  with hand-rolled Account/Character/Season/ShedItem models. **Needs a user
-  decision:** does the `TestCharacter` stub count as "hand-rolled setup", or
-  is it an acceptable unit-test seam? Decide before migrating.
-- **Scope question for the user:** `session.t`, `session_cap.t`,
-  `session_fragment.t`, `pvp_web.t`, `init.t`, `skill_training.t`,
-  `create_season.t` boot an app but do NOT seed the full
-  account/character/season fixture (they test anonymous/session/season-
-  auto-creation paths). Confirm whether the done-when covers them or only
-  the full-fixture web tests.
+  with hand-rolled Account/Character/Season/ShedItem models. **Decision:**
+  does the `TestCharacter` stub count as "hand-rolled setup", or is it an
+  acceptable unit-test seam?
+- **Scope question:** `session.t`, `session_cap.t`, `session_fragment.t`,
+  `pvp_web.t`, `init.t`, `skill_training.t`, `create_season.t` boot an app
+  but do NOT seed the full account/character/season fixture (they test
+  anonymous/session/season-auto-creation paths). Confirm whether the
+  done-when covers them or only the full-fixture web tests.
 
 Constraints (still apply to any further migration):
 
@@ -302,12 +299,12 @@ From `t/gameplay_invariants.t` / `t/contract_actions.t` /
    gotchas, remaining stragglers).
 3. Re-run `MOJO_MODE=test prove -l t` to confirm the suite is green before
    adding to it (baseline: **87 files / 1,285 tests**).
-4. **Finish 3.1** (the builder is landed; 23 files migrated): migrate the
-   four stragglers listed in the 3.1 section — `pawn_ap_exhaustion.t`,
-   `pawn_controller.t`, `season_end_web.t` are mechanical; `ap_ownership.t`
-   (TestCharacter stub) and the session/auth scope question need user
-   decisions — surface them, don't silently expand scope. Then 3.1's
-   done-when is met.
+4. **Close out 3.1** (builder landed; 25 files migrated, suite green):
+   three decision points remain, all listed in the 3.1 section —
+   `season_end_web.t` (placeholder, its test is commented out),
+   `ap_ownership.t` (TestCharacter stub), and the session/auth scope
+   question. Surface them for a user decision; don't silently expand scope
+   or migrate the placeholder blindly. Then 3.1's done-when is met.
 5. Then **3.3** (ban internals from `t/`, extend `t/architecture.t`),
    **3.2** (merge clusters — cheap now that 3.1 landed), **3.4** (mutation
    gates). F1–F5 need user decisions before doc/code rewrites — surface
