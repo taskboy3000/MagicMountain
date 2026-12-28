@@ -17,12 +17,14 @@ plan work.
 **Status:** Layer 1 and all of Layer 2 are done and committed:
 2.1 `c7b2a86` (`t/contract_actions.t`), 2.3 `7dae6a3`
 (`t/gameplay_invariants.t`), 2.2 + 2.4 `c23a8a2`
-(`t/contract_response_shape.t`, `t/sim_parity.t`). Layer 3: **3.1 done and
-3.3 done 2026-12-27** (3.1: TestWorld builder, 25 files migrated,
-season_end_web.t deleted; 3.3: internals gate landed `ebcaadb` + burn-down
-`2badd36`, the pinned ledger carries the seam-heavy backlog — see the 3.1
-and 3.3 sections below). Suite green: 86 files / 1,461 tests. Next: 3.2
-→ 3.4. Five findings are
+(`t/contract_response_shape.t`, `t/sim_parity.t`). Layer 3: **3.1 done,
+3.3 done, and 3.2 done 2026-12-27** (3.1: TestWorld builder, 25 files
+migrated, season_end_web.t deleted; 3.3: internals gate landed `ebcaadb` +
+burn-down `2badd36`, the pinned ledger carries the seam-heavy backlog — see
+the 3.1 and 3.3 sections below; 3.2: five redundancy clusters merged in six
+commits `607f2c7`…`8ad50b3`, suite 86 files / 1,461 tests → **71 files /
+1,398 tests / ~103 s** — see the 3.2 section below). Suite green. Next:
+**3.4** → close-out. Five findings are
 filed as F1–F5 in the plan file's follow-up sections; all need user
 decisions before any doc/code rewrite (pattern: tests pin real behavior;
 rewrites become separate changes needing `/arch-review`):
@@ -173,30 +175,52 @@ Constraints (still apply to any further migration):
 - Migrate incrementally — each migrated file is a small reason-first commit;
   `make perlcritic` + perltidy clean; run the file before committing.
 
-### 3.2 Merge redundancy clusters
+### 3.2 Merge redundancy clusters — DONE (2026-12-27, `607f2c7`…`8ad50b3`)
 
-Plan targets (file lists re-verified at HEAD `bd935c6`; the plan's counts
-were from the planning phase — re-triage before merging):
+**Landed:** suite 86 files / 1,461 tests / ~113 s → **71 files / 1,398
+tests / ~103 s**. Six commits, one per cluster (plus the shed follow-up
+that completed the 4 → 2 target). Full detail is in the plan file's 3.2
+entry; the cluster outcomes:
 
-- **Season lifecycle (6 files → 2–3):** `create_season.t`, `end_season.t`,
-  `season_lifecycle.t`, `season_numbering.t`, `season_recap.t`,
-  `startup_catchup_helpers.t` (also
-  `service_season_recap.t` for the recap half). (`season_end_web.t` was
-  deleted in the 3.1 close-out.)
-- **Market visit (5 → 2–3):** `market_visit.t`, `market_visit_web.t`,
-  `market_show_web.t`, `market_dynamics.t`, `stand_pat_web.t`.
-- **Sessions/auth (plan said 5; on disk: 3):** `session.t`, `session_cap.t`,
-  `session_fragment.t` — plus the 31-file login boilerplate that 3.1's
-  builder absorbs.
-- **Shed/decay (4 → 2):** `shed.t`, `shed_web.t`, `decay.t`,
-  `model_shed_item.t`.
-- **Bot maintenance/rollover (plan said 5; on disk: 8):** `bot_maintenance.t`,
-  `bot_turn.t`, `bot_window_fence.t`, `command_advance_day.t`,
-  `maintenance.t`, `maintenance_backup.t`, `maintenance_callback.t`,
-  `maintenance_window_deadline.t`.
+| Cluster | Before | After | Hosts |
+|---|---|---|---|
+| Season lifecycle | 7 | 2 | `season_lifecycle.t` (+end_season, season_numbering, create_season, startup_catchup_helpers), `season_recap.t` (+service_season_recap) |
+| Market visit | 5 | 3 | `market_visit_web.t` (+market_show_web, stand_pat_web via `setup_defense`); `market_visit.t`, `market_dynamics.t` stay |
+| Sessions/auth | 3 | 1 | `session.t` (+session_fragment block-scoped app, +session_cap `make_app`) |
+| Shed/decay | 4 | 2 | `shed.t` (+model_shed_item CRUD, +decay.t math via `make_decay_item`); `shed_web.t` stays |
+| Bot maintenance/rollover | 8 | 4 | `bot_maintenance.t` (+command_advance_day, +maintenance_callback), `maintenance.t` (+maintenance_backup, +maintenance_window_deadline); `bot_turn.t`, `bot_window_fence.t` stay (re-triaged, user decision) |
 
-Do 3.1 before 3.2: merging files that share a builder is far cheaper than
-merging them with hand-rolled setup.
+**Merge patterns that worked (reuse for any future test surgery):**
+
+- **Per-subtest / per-block worlds.** Absorbed subtests keep their original
+  world setup: `local $ENV{MM_DATA_DIR} = $dir` inside the subtest, or a
+  bare block with its own tempdir + app (session_fragment, maintenance
+  window-deadline, shed model CRUD). File-scope worlds of the host stay
+  untouched; blocks shadow names (`$tf`/`$auth_frag`) to avoid collisions.
+- **Verbatim subtest moves.** Labels and assertion bodies unchanged — that
+  is what makes the TAP label comparison a valid coverage check. Only
+  mechanical renames where helpers collide (`make_item` →
+  `make_decay_item`; duplicate `$D` deduped when values are identical).
+- **Coverage verification:** run old + new files, extract TAP labels
+  (`perl -ne 'print "$1\n" if /^\s*(?:not )?ok \d+ - (.*)$/' | sort`),
+  `comm` the sets. Season lifecycle came out 50 = 50 leaves exact; recap's
+  only deltas were RNG-data variants (faction-event count varies 1–2 by
+  design, hash-seed randomization per process).
+- **Config inheritance check:** when a merged subtest inherits the host's
+  `MM_CFG_FILE`, verify the difference is inert (bots count 1 vs default 0
+  is inert when the world has no bot characters — `Command::bot_turn`
+  exits 0 with "No bot characters in active season").
+- **Framework mixing:** Test2::V0 hosts absorb Test::More files fine for
+  basic assertions (is/ok/subtest/cmp_ok/diag/skip); Test2::V0 lacks
+  `use_ok`/`require_ok` — none of the merged season files used them.
+
+**Gates:** full suite green after every cluster; `t/architecture.t`
+internals gate green with the ledger unchanged (no merged file added a
+private ref or `->table` mutation — verified by running the gate's own
+patterns over the absorbed files before merging); perlcritic + perltidy
+clean; `make verify` green. No committed doc references the deleted files
+(the `docs/review/` hits are dated 2026-12-07 audit snapshots; the plan's
+own sequencing note about deleting plan files still applies at close-out).
 
 ### 3.3 Ban internals access in tests — DONE (`ebcaadb` gate + `2badd36` burn-down)
 
@@ -327,23 +351,28 @@ From `t/gameplay_invariants.t` / `t/contract_actions.t` /
 
 ## Resume checklist for the next session
 
-1. `git log --oneline -5` — confirm HEAD is at or past the 3.3 doc
-   close-out (3.1 + 3.3 done 2026-12-27); `git status` clean (scratch
-   untracked is fine).
+1. `git log --oneline -8` — confirm HEAD is at or past the 3.2 close-out
+   (`8ad50b3` "complete shed cluster merge" or later); `git status` clean
+   (untracked scratch is fine).
 2. Read `docs/plan_test_bed_confidence.md` (Layer 3 = items 3.1–3.4;
-   sequencing 3.2 → 3.4 — 3.1 + 3.3 are done; F1–F5 follow-ups listed
-   under their layers) and the **3.1 section above** (builder options and
-   migration gotchas — still the reference for any new test fixtures).
+   sequencing ends at 3.4 — 3.1 + 3.3 + 3.2 are done; F1–F5 follow-ups are
+   listed under their layers) and the **3.1 section above** (builder options
+   and migration gotchas — still the reference for any new test fixtures)
+   and the **3.2 section above** (merge patterns, if more test surgery is
+   needed).
 3. Re-run `MOJO_MODE=test prove -l t` to confirm the suite is green before
-   adding to it (baseline: **86 files / 1,461 tests** — the 3.3 gate adds
-   ~178 assertions to `t/architecture.t`).
-4. **3.1 and 3.3 are closed.** Next is **3.2** (merge redundancy clusters
-   — cheap now that 3.1 landed). The 3.3 gate's pinned ledger
+   adding to it (baseline: **71 files / 1,398 tests**, ~103 s at the 3.2
+   close-out; host timing varies).
+4. **3.1, 3.3, and 3.2 are closed.** Next is **3.4** (behavior gates over
+   statement coverage: mutation sampling on the core economy modules —
+   `Service::PawnCalculator`, `Service::Market` pricing, Prospecting push
+   math — plus the CI-enforced "every historical bug gets a regression
+   test" rule; see the 3.4 section below). The 3.3 gate's pinned ledger
    (`t/architecture.t`) carries the deferred seam-heavy burn-down; lower a
    pin only by clearing it, never raise one.
-5. Then **3.4** (mutation gates). F1–F5 need user decisions before
-   doc/code rewrites — surface them, don't silently fix.
+5. F1–F5 need user decisions before doc/code rewrites — surface them, don't
+   silently fix.
 6. After each item: `make verify` + affected tests; `make ci-check` before
    push; commit reason-first. Mark the plan item landed (as done for all of
-   Layer 2). Delete `docs/plan_*.md` only when ALL of Layer 3 + follow-ups
-   are done (plan-file convention).
+   Layer 2 and 3.1–3.3). Delete `docs/plan_*.md` only when ALL of Layer 3 +
+   follow-ups are done (plan-file convention).

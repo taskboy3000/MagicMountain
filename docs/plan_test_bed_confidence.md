@@ -3,17 +3,18 @@
 **Status:** approved direction 2026-12-26; Layer 1, and Layer 2 (2.1
 `c7b2a86`, 2.3 `7dae6a3`, 2.2 + 2.4 `c23a8a2`) done; Layer 3 in progress —
 **3.1 done 2026-12-27** (TestWorld builder landed, 25 web-test files
-migrated, `season_end_web.t` placeholder deleted) and **3.3 done 2026-12-27**
+migrated, `season_end_web.t` placeholder deleted), **3.3 done 2026-12-27**
 (internals gate landed `ebcaadb` + burn-down `2badd36`; the pinned exception
-ledger carries the remaining seam-heavy backlog). Suite green: 86 files /
-1,461 tests. Next: 3.2.
+ledger carries the remaining seam-heavy backlog), and **3.2 done 2026-12-27**
+(redundancy clusters merged: 86 files / 1,461 tests → 71 files / 1,398
+tests; six commits `607f2c7`…`8ad50b3`). Suite green. Next: 3.4.
 **Goal:** make gameplay adjustments (D1 push-loop tension, D2 negotiation
 reachability, future balance work) safe: a fast test bed, contract coverage
 on the interfaces gameplay changes touch, and a suite that survives refactors.
 **Resume here:** `docs/plan_test_bed_layer3_context.md` — verified ground
 truth (git state, suite baseline, fixture/internals counts, gotchas) and the
-step-by-step resume checklist for Layer 3 (3.1 + 3.3 done 2026-12-27;
-3.2 next).
+step-by-step resume checklist for Layer 3 (3.1 + 3.3 + 3.2 done 2026-12-27;
+3.4 next).
 
 Evidence base: `docs/review/ACTION_ITEMS.md` (P4.x, P5.x) and
 `docs/review/02b-test-suite-synthesis.md`. Facts below re-verified 2026-12-26:
@@ -241,11 +242,57 @@ separate change needing `/arch-review` (same pattern as F1).
   season-auto-creation paths, not the full account/character/season
   fixture. Full option surface + migration gotchas are recorded in
   `docs/plan_test_bed_layer3_context.md` §3.1.
-- [ ] **3.2 — P4.2 merge redundancy clusters.** Season lifecycle 7 files →
+- [x] **3.2 — P4.2 merge redundancy clusters.** Season lifecycle 7 files →
   2–3; market visit 5 → 2–3; sessions/auth 5 + boilerplate → 2–3;
   shed/decay 4 → 2; bot maintenance/rollover 5 → 2. Fewer files, same
   coverage, faster suite.
   *Done when:* each cluster is within its target count with no coverage loss.
+  *Done 2026-12-27* (six commits `607f2c7`…`8ad50b3`): suite 86 files /
+  1,461 tests / ~113 s → **71 files / 1,398 tests / ~103 s**. Every absorbed
+  subtest moved verbatim (labels kept); coverage verified per cluster by TAP
+  label comparison — season lifecycle leaves 50 = 50 exact; recap deltas were
+  RNG-data variants the assertions already tolerate (event count varies 1–2
+  by design). Clusters and hosts:
+  - **Season lifecycle (7 → 2):** `season_lifecycle.t` (Test2::V0) absorbs
+    `end_season.t`, `season_numbering.t`, `create_season.t`,
+    `startup_catchup_helpers.t` as subtests with per-subtest tempdir worlds;
+    `season_recap.t` absorbs `service_season_recap.t` (fake-based service
+    unit ahead of the web flow).
+  - **Market visit (5 → 3):** `market_visit_web.t` absorbs `market_show_web.t`
+    (P1.1 GET-must-not-mutate) and `stand_pat_web.t` verbatim, via a new
+    `setup_defense` helper (the absorbed worlds use a defense_item shed; the
+    host's uses thermal). `market_visit.t` (activity unit) and
+    `market_dynamics.t` (Service::Market pricing) stay — different seams.
+  - **Sessions/auth (3 → 1):** `session.t` absorbs `session_fragment.t`
+    (block-scoped second app, so the main section's account state is
+    untouched) and `session_cap.t` (moved-in `make_app` helper; each subtest
+    builds its own app).
+  - **Shed/decay (4 → 2):** `shed.t` absorbs `model_shed_item.t` (CRUD
+    against a tempdir state file — the model tolerates a missing file, so the
+    old `write_file('{}')` seed is gone) and `decay.t` (14 pure-decay-math
+    subtests; its `make_item` renamed `make_decay_item` to avoid colliding
+    with the controller-unit helper; duplicate `$D` deduped). `shed_web.t`
+    stays (web route seam).
+  - **Bot maintenance/rollover (8 → 4, re-triaged — see below):**
+    `bot_maintenance.t` absorbs `command_advance_day.t` (own world; the host
+    config's bots count 1 is inert there — no bot characters, so the
+    bot-turn subprocess exits 0 either way) and `maintenance_callback.t`
+    (all-8-steps + auto season-end). `maintenance.t` absorbs
+    `maintenance_backup.t` (StubApp + `maintenance_for`) and
+    `maintenance_window_deadline.t` (last section; own real-app world with
+    the hung-listener fork + END-block reaper). `bot_turn.t` and
+    `bot_window_fence.t` stay separate: CLI-command and HTTP-fence seams
+    versus the maintenance-timer seam.
+  **Re-triage note (user decision 2026-12-27):** the plan's original
+  "bot maintenance/rollover 5 → 2" counted files from the planning phase;
+  the context file re-verified 8 on disk and the merge re-triaged to 8 → 4
+  (bot_turn/bot_window_fence kept separate on seam grounds). The other four
+  clusters landed within their original targets.
+  Gates per cluster and overall: full suite green, `t/architecture.t`
+  internals gate green (ledger unchanged — no merged file added a private
+  ref or `->table` mutation), perlcritic + perltidy clean, `make verify`
+  green. No committed doc references the deleted files (the `docs/review/`
+  hits are dated 2026-12-07 audit snapshots).
 - [x] **3.3 — P4.3 ban internals access in tests.** ~90 call sites reach
   private `_` methods; ~25 touch `->table` (AGENTS.md forbids both). Migrate
   to public API or delete with the code they probe; enforce in
@@ -294,9 +341,10 @@ separate change needing `/arch-review` (same pattern as F1).
 1. **Layer 2 (2.1 → 2.3 → 2.2 → 2.4) — DONE 2026-12-26** (`c7b2a86`,
    `7dae6a3`, 2.2 + 2.4 `c23a8a2`). The contract net is in place for
    D1/D2 gameplay work.
-2. **Layer 3 (3.1 → 3.3 → 3.2 → 3.4) — 3.1 + 3.3 DONE 2026-12-27**; next
-   3.2. Suite hygiene, not a blocker for gameplay work; 3.1 landed first
-   because it made every subsequent test edit cheaper.
+2. **Layer 3 (3.1 → 3.3 → 3.2 → 3.4) — 3.1 + 3.3 + 3.2 DONE 2026-12-27**;
+   next 3.4. Suite hygiene, not a blocker for gameplay work; 3.1 landed first
+   because it made every subsequent test edit cheaper, and 3.2's merges were
+   cheap once TestWorld and the per-subtest world pattern existed.
 3. When all items land, delete this file per the plan-file convention
    (arch-reviewer: plans are deleted after implementation is committed).
 
