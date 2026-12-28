@@ -5,6 +5,11 @@ use FindBin;
 use lib ("$FindBin::Bin/../lib", "$FindBin::Bin/lib");
 use TestWorld;
 
+# Market visit web flows, merged 2026-12-27 from market_show_web.t and
+# stand_pat_web.t (plan 3.2) — same coverage, one file. The show and
+# stand_pat regressions use a defense_item shed; the visit flows use a
+# thermal item.
+
 sub setup {
     my ($t) = TestWorld->create(
         char => { ap => 15, ap_max => 15 },
@@ -12,6 +17,19 @@ sub setup {
             artifact_id    => 'thermal_box_001',
             original_value => 20, decayed_value => 20,
             behaviors      => ['thermal'],
+            estimated_value_min => 16, estimated_value_max => 24,
+        } ],
+    );
+    return $t;
+}
+
+sub setup_defense {
+    my ($t) = TestWorld->create(
+        char => { ap => 15, ap_max => 15 },
+        shed => [ {
+            artifact_id => 'defense_item',
+            original_value => 20, decayed_value => 20,
+            behaviors => ['defense'],
             estimated_value_min => 16, estimated_value_max => 24,
         } ],
     );
@@ -392,6 +410,123 @@ subtest 'customer_left when irritation threshold hit' => sub {
 
     my $char2 = $t->app->characters->find(sub { 1 })->[0];
     is($char2->getCol('pending_activity_id'), undef, 'activity cleared after customer_left');
+};
+
+# ── From market_show_web.t ────────────────────────────────────────────
+
+# P1.1 regression (docs/review/ACTION_ITEMS.md): the market show GET used to
+# clear last_sale/last_message on read and save, so any reload, fragment
+# re-render, prefetch, or second tab destroyed the "last sale" message
+# before the player read it. GET must not mutate state.
+subtest 'market show renders last_sale/last_message without consuming them' => sub {
+    my $t = setup_defense;
+
+    $t->post_ok('/market/begin' => {'X-CSRF-Token' => _csrf($t)})->status_is(200);
+
+    my $char = $t->app->characters->find(sub { 1 })->[0];
+    my $act  = $t->app->market->get($char->getCol('pending_activity_id'));
+    ok($act && $act->customer, 'market visit active with a customer');
+
+    # Simulate the post-sale state the sale paths produce (MarketVisit.pm
+    # sets these on sale); set directly here to keep the test deterministic.
+    $act->customer->{last_message} = 'The buyer pays well and looks satisfied.';
+    $act->customer->{last_sale}    = { value => 42, sale_type => 'straight' };
+    $act->save;
+
+    # First render: the message and receipt are shown.
+    $t->get_ok('/market?_format=fragment')->status_is(200)
+      ->content_like(qr/The buyer pays well and looks satisfied\./,
+        'first render shows last_message')
+      ->content_like(qr/Sold for <strong>42<\/strong> scrap/,
+        'first render shows last_sale receipt');
+
+    # Second render: still shown — the GET must be idempotent (the bug:
+    # the first render consumed and persisted the cleared state).
+    $t->get_ok('/market?_format=fragment')->status_is(200)
+      ->content_like(qr/The buyer pays well and looks satisfied\./,
+        'second render still shows last_message')
+      ->content_like(qr/Sold for <strong>42<\/strong> scrap/,
+        'second render still shows last_sale receipt');
+
+    # The GET must not have mutated persisted state.
+    my $act2 = $t->app->market->get($char->getCol('pending_activity_id'));
+    is($act2->customer->{last_message},
+       'The buyer pays well and looks satisfied.',
+       'persisted last_message untouched by GET');
+    is($act2->customer->{last_sale}{value}, 42,
+       'persisted last_sale untouched by GET');
+};
+
+# ── From stand_pat_web.t ──────────────────────────────────────────────
+
+subtest 'stand_pat with high skill — sale goes through' => sub {
+    my $t = setup_defense;
+    my $csrf = _csrf($t);
+
+    my $char = $t->app->characters->find(sub { 1 })->[0];
+    my $char_id = $char->getCol('id');
+
+    # High selling skill biases stand_pat toward success (30% + 45% = 75%)
+    $char->setCol('skill_selling', 3);
+    $char->save;
+
+    $t->post_ok('/market/begin' => {'X-CSRF-Token' => $csrf})->status_is(200);
+
+    $char = $t->app->characters->find(sub { 1 })->[0];
+    my $act = $t->app->market->get($char->getCol('pending_activity_id'));
+    $act->customer->{settle_chance} = 0;
+    $act->save;
+
+    my $items = $t->app->shed->find(sub { $_[0]->{char_id} eq $char_id && $_[0]->{artifact_id} eq 'defense_item' });
+    my $shed_item_id = $items->[0]->getCol('id');
+
+    $t->post_ok('/market/offer' => {'X-CSRF-Token' => $csrf}, json => { shed_item_id => $shed_item_id })
+      ->status_is(200)
+      ->json_is('/result' => 'counter_offer');
+
+    $t->post_ok('/market/stand_pat' => {'X-CSRF-Token' => $csrf})
+      ->status_is(200);
+
+    my $result = $t->tx->res->json->{result};
+    ok($result && $result ne 'counter_offer', "stand_pat with high skill resolved: $result")
+      or diag explain $t->tx->res->json;
+};
+
+subtest 'stand_pat refused — irritation increases, counter persists' => sub {
+    my $t = setup_defense;
+    my $csrf = _csrf($t);
+
+    my $char = $t->app->characters->find(sub { 1 })->[0];
+    my $char_id = $char->getCol('id');
+
+    $t->post_ok('/market/begin' => {'X-CSRF-Token' => $csrf})->status_is(200);
+
+    $char = $t->app->characters->find(sub { 1 })->[0];
+    my $act = $t->app->market->get($char->getCol('pending_activity_id'));
+    $act->customer->{settle_chance} = 0;
+    $act->customer->{irritation} = 0;
+    $act->save;
+
+    my $items = $t->app->shed->find(sub { $_[0]->{char_id} eq $char_id && $_[0]->{artifact_id} eq 'defense_item' });
+    my $shed_item_id = $items->[0]->getCol('id');
+
+    $t->post_ok('/market/offer' => {'X-CSRF-Token' => $csrf}, json => { shed_item_id => $shed_item_id })
+      ->status_is(200)
+      ->json_is('/result' => 'counter_offer');
+
+    # Force rand to low value so stand_pat fails
+    srand(0);
+
+    $t->post_ok('/market/stand_pat' => {'X-CSRF-Token' => $csrf})
+      ->status_is(200)
+      ->json_is('/result' => 'stand_pat_refused')
+      ->json_is('/irritation' => 1.5)
+      ->json_has('/message');
+
+    # Counter should still be available
+    my $char2 = $t->app->characters->find(sub { 1 })->[0];
+    my $act2 = $t->app->market->get($char2->getCol('pending_activity_id'));
+    ok($act2->customer->{pending_counter}, 'counter still available after refused stand_pat');
 };
 
 done_testing;
