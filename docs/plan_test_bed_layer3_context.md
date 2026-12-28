@@ -14,6 +14,14 @@ plan status"), on top of `c23a8a2` ("Close Layer 2: response-shape goldens
 `howto-deligate.md`, `scan_instructions.txt`, `todo.md`) — none of it is
 plan work.
 
+**Git state at 3.4 close-out (2026-12-28):** HEAD `ba643ae` ("Close 3.4 in
+plan docs"), pushed to `origin/main` (in sync; 44 commits were pushed 2026-12-27
+after user approval). The 2026-12-26 untracked scratch set was verified
+superseded and deleted (`.pi/`, `arch-violations.md`, `failed.md`,
+`fixes.todo`, `howto-deligate.md`, `scan_instructions.txt`, `todo.md`);
+`.arch-review/` is kept (arch-review workspace; F1 needs `/arch-review`)
+and is now gitignored, along with `*.tdy`.
+
 **Status:** Layer 1 and all of Layer 2 are done and committed:
 2.1 `c7b2a86` (`t/contract_actions.t`), 2.3 `7dae6a3`
 (`t/gameplay_invariants.t`), 2.2 + 2.4 `c23a8a2`

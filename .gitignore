@@ -11,3 +11,5 @@ start.sh
 magic_mountain.local.yml
 /session-*.md
 magic_mountain.yml
+.arch-review/
+*.tdy
