@@ -13,6 +13,20 @@ use MagicMountain::Model::Character;
 use MagicMountain::Model::AuditLog;
 use MagicMountain::Service::Authentication;
 
+# Session lifecycle, merged 2026-12-27 from session_fragment.t and
+# session_cap.t (plan 3.2) — same coverage, one file. The fragment and cap
+# sections keep their own worlds (block-scoped / per-subtest); the main
+# section's file-scope $t below is the original session.t world.
+
+sub make_app {
+    my ($cap) = @_;
+    my $dataDir = tempdir(CLEANUP => 1);
+    $ENV{MM_DATA_DIR} = $dataDir;
+    my $t = TestEnv->create_app;
+    $t->app->config->{max_concurrent_sessions} = $cap;
+    return $t;
+}
+
 sub audit_entries {
     my ($file) = @_;
     return MagicMountain::Model::AuditLog->new(file => $file)->all_entries;
@@ -272,6 +286,211 @@ subtest 'logout redirects to login form' => sub {
     $t2->get_ok('/logout')
       ->status_is(302)
       ->header_like(Location => qr{/game});
+};
+
+# ── From session_fragment.t ───────────────────────────────────────────
+# Fragment-rendered session surfaces (token prompt, recovery form,
+# credentials). These run against a second app so the main section's
+# account state above is untouched.
+{
+    my $frag_dir = tempdir(CLEANUP => 1);
+    $ENV{MM_DATA_DIR} = $frag_dir;
+    my $tf = TestEnv->create_app;
+    my $auth_frag = $tf->app->auth_service;
+
+    subtest 'token-prompt fragment renders correctly' => sub {
+        $tf->get_ok('/sessions/token-prompt?display_name=alice&_format=fragment')
+          ->status_is(200)
+          ->content_like(qr/TOKEN REQUIRED/)
+          ->content_like(qr/alice/)
+          ->content_like(qr{action="\Q/sessions\E"})
+          ->content_like(qr/data-display-name="alice"/)
+          ->content_like(qr{id="forgot-token-link" data-fragment-url="\Q/sessions/recovery-form\E});
+
+        # Missing display_name renders with empty
+        $tf->get_ok('/sessions/token-prompt?_format=fragment')
+          ->status_is(200)
+          ->content_like(qr/TOKEN REQUIRED/);
+
+        # Missing _format returns JSON error
+        $tf->get_ok('/sessions/token-prompt?display_name=alice')
+          ->status_is(400)
+          ->json_is('/ok' => 0);
+    };
+
+    subtest 'recovery-form fragment renders correctly' => sub {
+        $tf->get_ok('/sessions/recovery-form?display_name=bob&_format=fragment')
+          ->status_is(200)
+          ->content_like(qr/RECOVER ACCOUNT/)
+          ->content_like(qr/bob/)
+          ->content_like(qr/an admin/)
+          ->content_like(qr{action="\Q/sessions/recover\E"})
+          ->content_like(qr/data-display-name="bob"/)
+          ->content_like(qr{id="back-to-token-link" data-fragment-url="\Q/sessions/token-prompt\E});
+
+        # Missing _format returns JSON error
+        $tf->get_ok('/sessions/recovery-form?display_name=bob')
+          ->status_is(400)
+          ->json_is('/ok' => 0);
+    };
+
+    subtest 'unauthenticated game page — login form data attributes' => sub {
+        $tf->get_ok('/game')
+          ->status_is(200)
+          ->content_like(qr/<body data-game-url="\/game"/)
+          ->content_like(qr{<form id="login-form" action="\Q/sessions\E" data-game-url="\Q/game\E">});
+    };
+
+    subtest 'credentials fragment — new account flow' => sub {
+        $tf->post_ok('/sessions' => {'Accept' => 'application/json'} => json => { displayName => 'charlie' })
+          ->status_is(200)
+          ->json_is('/ok' => 1)
+          ->json_is('/show_credentials' => 1);
+
+        $tf->get_ok('/sessions/credentials?_format=fragment')
+          ->status_is(200)
+          ->content_like(qr/CREDENTIALS/)
+          ->content_like(qr/Write both down/)
+          ->content_like(qr{id="continue-btn" data-game-url="\Q/game\E});
+
+        # Second fetch returns 204 (one-time)
+        $tf->get_ok('/sessions/credentials?_format=fragment')
+          ->status_is(204);
+
+        # Missing _format returns JSON error
+        $tf->get_ok('/sessions/credentials')
+          ->status_is(400)
+          ->json_is('/ok' => 0);
+    };
+
+    subtest 'credentials fragment — recovery flow' => sub {
+        my $acct = $tf->app->accounts->create(username => 'dave');
+        $acct->save;
+        my $recovery_code = $auth_frag->generate_recovery_code;
+        $acct->setCol('recovery_code_hash', $auth_frag->hash_token($recovery_code));
+        $acct->save;
+
+        $tf->post_ok('/sessions/recover' => {'Accept' => 'application/json'} => json => { displayName => 'dave', recoveryCode => $recovery_code })
+          ->status_is(200)
+          ->json_is('/ok' => 1)
+          ->json_is('/show_credentials' => 1);
+
+        $tf->get_ok('/sessions/credentials?_format=fragment')
+          ->status_is(200)
+          ->content_like(qr/CREDENTIALS/);
+    };
+
+    subtest 'credentials fragment — already consumed returns 204' => sub {
+        $tf->get_ok('/sessions/credentials?_format=fragment')
+          ->status_is(204);
+    };
+
+    subtest 'unauthenticated game page — login form data attributes' => sub {
+        $tf->reset_session;
+        $tf->get_ok('/game')
+          ->status_is(200)
+          ->content_like(qr/<body data-game-url="\/game"/)
+          ->content_like(qr{<form id="login-form" action="\Q/sessions\E" data-game-url="\Q/game\E">});
+    };
+
+    subtest 'full login flow — create, fetch credentials, use token' => sub {
+        $tf->reset_session;
+
+        # Create account via POST (stores credentials in session)
+        $tf->post_ok('/sessions' => {'Accept' => 'application/json'} => json => { displayName => 'eve' })
+          ->status_is(200)
+          ->json_is('/ok' => 1);
+
+        # Fetch credentials from session
+        $tf->get_ok('/sessions/credentials?_format=fragment')
+          ->status_is(200)
+          ->content_like(qr/CREDENTIALS/);
+
+        # Eve is already logged in from the POST — redirect to game
+        $tf->get_ok('/game')
+          ->status_is(200)
+          ->content_like(qr/REGISTERED TO/)
+          ->content_like(qr{data-game-url="\Q/game\E"})
+          ->content_like(qr{data-nav-url="\Q/nav\E"})
+          ->content_like(qr{data-season-recap-url="\Q/season/recap\E})
+          ->content_like(qr{data-orientation-url="\Q/orientation\E})
+          ->content_like(qr{data-onboarding-url="\Q/onboarding/notice\E});
+    };
+}
+
+# ── From session_cap.t ────────────────────────────────────────────────
+# Concurrent-session cap policy. Each subtest builds its own app via
+# make_app($cap) (helper above); MM_DATA_DIR is re-pointed per app.
+
+subtest 'default cap of 10 allows 10, blocks 11th' => sub {
+    my $t = make_app(10);
+    for my $i (1 .. 10) {
+        $t->post_ok('/sessions', json => { displayName => "p$i" })
+          ->status_is(200)->json_is('/ok' => 1);
+        $t->ua->cookie_jar->empty;
+    }
+    $t->post_ok('/sessions', json => { displayName => 'extra' })
+      ->status_is(503)->json_is('/ok' => 0);
+};
+
+subtest 'cap = 0 allows unlimited sessions' => sub {
+    my $t = make_app(0);
+    for my $i (1 .. 15) {
+        $t->post_ok('/sessions', json => { displayName => "u_$i" })
+          ->status_is(200)->json_is('/ok' => 1);
+        $t->ua->cookie_jar->empty;
+    }
+};
+
+subtest 'cap = 1 blocks second player' => sub {
+    my $t = make_app(1);
+    $t->post_ok('/sessions', json => { displayName => 'first' })
+      ->status_is(200)->json_is('/ok' => 1);
+    $t->ua->cookie_jar->empty;
+    $t->post_ok('/sessions', json => { displayName => 'second' })
+      ->status_is(503)->json_is('/ok' => 0);
+};
+
+subtest 'same player reconnecting bypasses cap' => sub {
+    my $t = make_app(1);
+    $t->post_ok('/sessions', json => { displayName => 'alice' })
+      ->status_is(200)->json_is('/ok' => 1);
+    # Reconnect with same cookie — uses existing session path
+    $t->post_ok('/sessions', json => { displayName => 'alice' })
+      ->status_is(200)->json_is('/ok' => 1);
+    # Different player still blocked
+    $t->ua->cookie_jar->empty;
+    $t->post_ok('/sessions', json => { displayName => 'bob' })
+      ->status_is(503)->json_is('/ok' => 0);
+};
+
+subtest 'expired session does not count toward cap' => sub {
+    my $t = make_app(1);
+    $t->post_ok('/sessions', json => { displayName => 'alice' })
+      ->status_is(200)->json_is('/ok' => 1);
+
+    # Manually expire alice's session
+    $t->app->session_store->load;
+    my $sess = $t->app->session_store->find_by_player_id(
+        $t->app->accounts->find_by_username('alice')->getCol('id')
+    );
+    $sess->setCol('last_active', time - 35 * 60);
+    $sess->save;
+
+    $t->ua->cookie_jar->empty;
+    $t->post_ok('/sessions', json => { displayName => 'bob' })
+      ->status_is(200)->json_is('/ok' => 1);
+};
+
+subtest 'cap error response has correct shape' => sub {
+    my $t = make_app(1);
+    $t->post_ok('/sessions', json => { displayName => 'first' })
+      ->status_is(200);
+    $t->ua->cookie_jar->empty;
+    $t->post_ok('/sessions', json => { displayName => 'second' })
+      ->status_is(503)
+      ->json_is('/ok' => 0)
+      ->json_is('/error' => 'Server at capacity. Try again later.');
 };
 
 done_testing;
