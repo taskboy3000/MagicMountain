@@ -1,20 +1,25 @@
 # Plan — Test-Bed Confidence for Gameplay Changes
 
 **Status:** approved direction 2026-12-26; Layer 1, and Layer 2 (2.1
-`c7b2a86`, 2.3 `7dae6a3`, 2.2 + 2.4 `c23a8a2`) done; Layer 3 in progress —
+`c7b2a86`, 2.3 `7dae6a3`, 2.2 + 2.4 `c23a8a2`) done; **Layer 3 COMPLETE** —
 **3.1 done 2026-12-27** (TestWorld builder landed, 25 web-test files
 migrated, `season_end_web.t` placeholder deleted), **3.3 done 2026-12-27**
 (internals gate landed `ebcaadb` + burn-down `2badd36`; the pinned exception
-ledger carries the remaining seam-heavy backlog), and **3.2 done 2026-12-27**
+ledger carries the remaining seam-heavy backlog), **3.2 done 2026-12-27**
 (redundancy clusters merged: 86 files / 1,461 tests → 71 files / 1,398
-tests; six commits `607f2c7`…`8ad50b3`). Suite green. Next: 3.4.
+tests; six commits `607f2c7`…`8ad50b3`), and **3.4 done 2026-12-27**
+(`7225114`: `bin/mutation_check` + `t/mutation_catalog.yml`, 13/13 mutations
+caught, three survivor gaps fixed, regression-test rule in AGENTS.md). Suite
+green: 71 files / 1,405 tests. Remaining: F1–F5 follow-ups need user
+decisions; this file is deleted per the plan-file convention once those
+land.
 **Goal:** make gameplay adjustments (D1 push-loop tension, D2 negotiation
 reachability, future balance work) safe: a fast test bed, contract coverage
 on the interfaces gameplay changes touch, and a suite that survives refactors.
 **Resume here:** `docs/plan_test_bed_layer3_context.md` — verified ground
 truth (git state, suite baseline, fixture/internals counts, gotchas) and the
-step-by-step resume checklist for Layer 3 (3.1 + 3.3 + 3.2 done 2026-12-27;
-3.4 next).
+step-by-step resume checklist (all of Layer 3 done 2026-12-27; close-out =
+F1–F5 user decisions, then delete the plan files).
 
 Evidence base: `docs/review/ACTION_ITEMS.md` (P4.x, P5.x) and
 `docs/review/02b-test-suite-synthesis.md`. Facts below re-verified 2026-12-26:
@@ -329,24 +334,48 @@ separate change needing `/arch-review` (same pattern as F1).
   the pinned ledger only shrinks. The remaining seam-heavy backlog (some
   would need new public lib APIs + `/arch-review`) is deferred follow-up
   burn-down, not a blocker. Suite green: 86 files / 1,461 tests.
-- [ ] **3.4 — P4.4 behavior gates over statement coverage.** Mutation
+- [x] **3.4 — P4.4 behavior gates over statement coverage.** Mutation
   sampling on core economy modules (PawnCalculator, `Service::Market`
   pricing, Prospecting push math); CI-enforced rule that every historical
   bug gets a regression test. Statement coverage stays as a floor, not the
   proof.
   *Done when:* a seeded mutation in an economy module is caught by the suite.
+  *Done 2026-12-27* (`7225114`): `bin/mutation_check` + `t/mutation_catalog.yml`
+  (13 mutations across the three modules, each paired with the tests that must
+  fail); `make mutate` is the gate — deliberately NOT in `ci-check` (user
+  decision: pre-push/pre-economy-change gate, like `bin/run_sims`). First run
+  10/13 caught; the three survivors were real gaps, now fixed:
+  `apply_smuggling` had no direct test (floor-removal invisible → unit tests
+  in `t/pawn_calculator.t`), `stand_pat_chance`'s 0.85 cap unobserved (→
+  formula + cap subtest in `t/market_dynamics.t`), and the Prospecting
+  collapse 1.0 cap proved to be an **equivalent mutant** (`rand() < chance`
+  collapses deterministically for any chance ≥ 1.0 — no test can observe the
+  cap; documented as excluded in the catalog) — replaced with the season
+  `collapse_chance_mult` probe (a documented TUNING.md knob with zero
+  coverage): a seed-calibrated push whose collapse roll lands in the
+  (0.0064, 0.064) window flips outcome deterministically when the modifier
+  is ignored (`t/activity_prospecting.t`). Final run: **13/13 caught**.
+  AGENTS.md gains the regression-test convention (every fixed bug gets a
+  regression test; catalog entries alongside economic rule changes;
+  equivalent mutants documented, not left as survivors). Determinism note:
+  the collapse-roll test calibrates its srand seed at runtime (searches for
+  a seed whose second roll lands in the discriminating window), so it holds
+  on any perl's rand sequence — `local *CORE::GLOBAL::rand` stubbing does
+  NOT intercept pre-compiled bare `rand()` calls (verified on perl 5.32).
 
 ## Sequencing
 
 1. **Layer 2 (2.1 → 2.3 → 2.2 → 2.4) — DONE 2026-12-26** (`c7b2a86`,
    `7dae6a3`, 2.2 + 2.4 `c23a8a2`). The contract net is in place for
    D1/D2 gameplay work.
-2. **Layer 3 (3.1 → 3.3 → 3.2 → 3.4) — 3.1 + 3.3 + 3.2 DONE 2026-12-27**;
-   next 3.4. Suite hygiene, not a blocker for gameplay work; 3.1 landed first
-   because it made every subsequent test edit cheaper, and 3.2's merges were
-   cheap once TestWorld and the per-subtest world pattern existed.
+2. **Layer 3 (3.1 → 3.3 → 3.2 → 3.4) — COMPLETE 2026-12-27.** Suite
+   hygiene, not a blocker for gameplay work; 3.1 landed first because it
+   made every subsequent test edit cheaper, 3.2's merges were cheap once
+   TestWorld and the per-subtest world pattern existed, and 3.4 turned the
+   Layer-2 mutation-prove discipline into a repeatable gate.
 3. When all items land, delete this file per the plan-file convention
    (arch-reviewer: plans are deleted after implementation is committed).
+   Remaining before deletion: the F1–F5 follow-ups need user decisions.
 
 ## Gameplay workflow this buys
 

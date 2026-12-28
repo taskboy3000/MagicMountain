@@ -17,14 +17,15 @@ plan work.
 **Status:** Layer 1 and all of Layer 2 are done and committed:
 2.1 `c7b2a86` (`t/contract_actions.t`), 2.3 `7dae6a3`
 (`t/gameplay_invariants.t`), 2.2 + 2.4 `c23a8a2`
-(`t/contract_response_shape.t`, `t/sim_parity.t`). Layer 3: **3.1 done,
-3.3 done, and 3.2 done 2026-12-27** (3.1: TestWorld builder, 25 files
-migrated, season_end_web.t deleted; 3.3: internals gate landed `ebcaadb` +
-burn-down `2badd36`, the pinned ledger carries the seam-heavy backlog — see
-the 3.1 and 3.3 sections below; 3.2: five redundancy clusters merged in six
-commits `607f2c7`…`8ad50b3`, suite 86 files / 1,461 tests → **71 files /
-1,398 tests / ~103 s** — see the 3.2 section below). Suite green. Next:
-**3.4** → close-out. Five findings are
+(`t/contract_response_shape.t`, `t/sim_parity.t`). **Layer 3 is COMPLETE** —
+3.1, 3.3, 3.2 done 2026-12-27 (3.1: TestWorld builder, 25 files migrated,
+season_end_web.t deleted; 3.3: internals gate landed `ebcaadb` + burn-down
+`2badd36`, the pinned ledger carries the seam-heavy backlog — see the 3.1 and
+3.3 sections below; 3.2: five redundancy clusters merged in six commits
+`607f2c7`…`8ad50b3` — see the 3.2 section below) and **3.4 done 2026-12-27**
+(`7225114`: `bin/mutation_check` + `t/mutation_catalog.yml`, 13/13 mutations
+caught, three survivor gaps fixed — see the 3.4 section below). Suite green:
+71 files / 1,405 tests / ~96 s. Close-out remaining: the five findings
 filed as F1–F5 in the plan file's follow-up sections; all need user
 decisions before any doc/code rewrite (pattern: tests pin real behavior;
 rewrites become separate changes needing `/arch-review`):
@@ -278,16 +279,44 @@ Migration rule (unchanged): move to a public API, or delete the probe
 along with the code it probes — a test reaching into internals is usually
 testing the wrong seam.
 
-### 3.4 Behavior gates over statement coverage
+### 3.4 Behavior gates over statement coverage — DONE (2026-12-27, `7225114`)
 
-Mutation sampling on the core economy modules: `MagicMountain::Service::PawnCalculator`
-(see `t/pawn_calculator.t`), `MagicMountain::Service::Market` pricing (see
-`t/market_dynamics.t`), `MagicMountain::Activity::Prospecting` push math
-(see `t/activity_prospecting.t`). The mutation-prove discipline is already
-established in Layer 2 (2.2/2.3/2.4 each mutation-proved against a
-reintroduced historical bug) — 3.4 makes it a CI-enforced habit: every
-historical bug gets a regression test. Statement coverage (95.2%) stays as
-a floor, not the proof.
+**Landed:** `bin/mutation_check` + `t/mutation_catalog.yml` (13 mutations
+across `Service::PawnCalculator`, `Service::Market` pricing, and
+`Activity::Prospecting` push math, each paired with the test files that must
+fail) and `make mutate` as the gate. Per the approved approach it is NOT in
+the default `ci-check` — it is a pre-push / pre-economy-change gate like
+`bin/run_sims`. AGENTS.md gained the regression-test convention.
+
+**First run: 10/13 caught, 3 survived — real gaps, all fixed:**
+
+| Survivor | Why it survived | Fix |
+|---|---|---|
+| `pawn_smuggling_floor` | `apply_smuggling` had no direct test at all | 5 unit tests in `t/pawn_calculator.t` (skill reduction, 0.02 floor binding from low chance, missing column) |
+| `market_stand_pat_cap` | no test pushed `stand_pat_chance` past the 0.85 cap | formula + cap subtest in `t/market_dynamics.t` (contributions, other-faction standing ignored) |
+| `prospect_collapse_cap` | **equivalent mutant** — `rand() < chance` collapses deterministically for any chance ≥ 1.0, so the 1.0 cap changes no observable behavior | documented as excluded in the catalog; replaced with the `collapse_chance_mult` season-modifier probe (a documented TUNING.md knob with zero coverage) |
+
+The replacement probe (`prospect_collapse_season_mult`) is worth remembering:
+the collapse roll is push()'s second `rand()` call (growth consumes the
+first), and the test **calibrates its srand seed at runtime** — searching for
+a seed whose second roll lands in the (0.0064, 0.064) discriminating window —
+so the collapse/survive outcome flips deterministically when the season
+modifier is ignored, on any perl's rand sequence.
+
+**Gotcha learned:** `local *CORE::GLOBAL::rand = sub { ... }` does NOT
+intercept bare `rand()` calls in code compiled before the stub exists
+(verified on perl 5.32 — pre-compiled ops bind to the builtin, and even
+explicit `CORE::rand()` in such code is unaffected). Seed calibration via
+`srand()` is the reliable determinism tool here; `srand(42)`-style fixed
+seeds are also already used (`t/market_visit.t`).
+
+**Tool mechanics:** each mutation is written over the real lib file, the
+targeted tests run via `prove`, and the original is restored immediately
+plus from an END block (crash safety net); the tool refuses to start if any
+catalog target file has uncommitted changes. Anchor validation: each
+`search` string must occur exactly once — a stale anchor fails loudly
+instead of silently testing nothing. Final run: **13/13 caught, 0 survived,
+0 stale** (~40 s).
 
 ## Gotchas carried forward (Layer 2, learned the hard way)
 
@@ -351,28 +380,31 @@ From `t/gameplay_invariants.t` / `t/contract_actions.t` /
 
 ## Resume checklist for the next session
 
-1. `git log --oneline -8` — confirm HEAD is at or past the 3.2 close-out
-   (`8ad50b3` "complete shed cluster merge" or later); `git status` clean
+1. `git log --oneline -8` — confirm HEAD is at or past the 3.4 close-out
+   (`7225114` "Close 3.4: behavior gates" or later); `git status` clean
    (untracked scratch is fine).
 2. Read `docs/plan_test_bed_confidence.md` (Layer 3 = items 3.1–3.4;
-   sequencing ends at 3.4 — 3.1 + 3.3 + 3.2 are done; F1–F5 follow-ups are
+   sequencing ends at 3.4 — **all of Layer 3 is done**; F1–F5 follow-ups are
    listed under their layers) and the **3.1 section above** (builder options
-   and migration gotchas — still the reference for any new test fixtures)
-   and the **3.2 section above** (merge patterns, if more test surgery is
-   needed).
+   and migration gotchas — still the reference for any new test fixtures),
+   the **3.2 section above** (merge patterns, if more test surgery is
+   needed), and the **3.4 section above** (mutation-tool mechanics, if the
+   economy catalog grows).
 3. Re-run `MOJO_MODE=test prove -l t` to confirm the suite is green before
-   adding to it (baseline: **71 files / 1,398 tests**, ~103 s at the 3.2
+   adding to it (baseline: **71 files / 1,405 tests**, ~96 s at the 3.4
    close-out; host timing varies).
-4. **3.1, 3.3, and 3.2 are closed.** Next is **3.4** (behavior gates over
-   statement coverage: mutation sampling on the core economy modules —
-   `Service::PawnCalculator`, `Service::Market` pricing, Prospecting push
-   math — plus the CI-enforced "every historical bug gets a regression
-   test" rule; see the 3.4 section below). The 3.3 gate's pinned ledger
-   (`t/architecture.t`) carries the deferred seam-heavy burn-down; lower a
-   pin only by clearing it, never raise one.
-5. F1–F5 need user decisions before doc/code rewrites — surface them, don't
-   silently fix.
+4. **All of Layer 3 (3.1, 3.3, 3.2, 3.4) is closed.** The remaining work is
+   the **F1–F5 follow-ups** (see the status block above): each needs a user
+   decision before any doc/code rewrite, because the tests pin the real
+   behavior and the rewrites are separate changes that need `/arch-review`.
+   The 3.3 gate's pinned ledger (`t/architecture.t`) carries the deferred
+   seam-heavy burn-down; lower a pin only by clearing it, never raise one.
+5. For any economy-module change: add a catalog entry to
+   `t/mutation_catalog.yml` and run `make mutate` (not in `ci-check` — it is
+   a pre-push / pre-economy-change gate, like `bin/run_sims`). See the 3.4
+   section for the anchor/stale rules and the seed-calibration pattern.
 6. After each item: `make verify` + affected tests; `make ci-check` before
    push; commit reason-first. Mark the plan item landed (as done for all of
-   Layer 2 and 3.1–3.3). Delete `docs/plan_*.md` only when ALL of Layer 3 +
-   follow-ups are done (plan-file convention).
+   Layer 2 and all of Layer 3). Delete `docs/plan_*.md` only when ALL of
+   Layer 3 + follow-ups are done (plan-file convention) — i.e. after F1–F5
+   are resolved.
