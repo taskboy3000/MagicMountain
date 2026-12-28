@@ -1,0 +1,122 @@
+# Seeded mutation catalog for bin/mutation_check (plan 3.4 — behavior
+# gates over statement coverage).
+#
+# Each mutation is a (file, search, replace) triple applied to the lib
+# source. `search` must match EXACTLY ONCE in the file — the tool fails
+# loudly when a mutation's anchor goes stale (code moved or reworded), so
+# the catalog is re-validated on every run. `tests` are the test files
+# that MUST fail when the mutation is applied; a mutation that survives
+# (all listed tests still pass) fails the run.
+#
+# Run:  make mutate          (or perl -Ilib bin/mutation_check)
+# Add:  append an entry; pick tests that exercise the mutated code path.
+#       Prove the mutation is caught before committing it.
+#
+# Economy modules under sampling (plan 3.4):
+#   - MagicMountain::Service::PawnCalculator
+#   - MagicMountain::Service::Market pricing
+#   - MagicMountain::Activity::Prospecting push math
+
+mutations:
+  # ── PawnCalculator ────────────────────────────────────────────────
+  - id: pawn_seizure_base
+    file: lib/MagicMountain/Service/PawnCalculator.pm
+    search: 'my $chance = 0.05 + ($decayed_value / 200) * 0.30;'
+    replace: 'my $chance = 0.10 + ($decayed_value / 200) * 0.30;'
+    tests:
+      - t/pawn_calculator.t
+
+  - id: pawn_seizure_cap
+    file: lib/MagicMountain/Service/PawnCalculator.pm
+    search: 'return $chance > 0.35 ? 0.35 : $chance;'
+    replace: 'return $chance;'
+    tests:
+      - t/pawn_calculator.t
+
+  - id: pawn_smuggling_floor
+    file: lib/MagicMountain/Service/PawnCalculator.pm
+    search: 'return $reduced < 0.02 ? 0.02 : $reduced;'
+    replace: 'return $reduced;'
+    tests:
+      - t/pawn_calculator.t
+
+  - id: pawn_premium_tiers
+    file: lib/MagicMountain/Service/PawnCalculator.pm
+    search: 'my @tiers = (2.0, 2.5, 3.0, 3.5);'
+    replace: 'my @tiers = (1.0, 1.5, 2.0, 2.5);'
+    tests:
+      - t/pawn_calculator.t
+
+  # ── Service::Market pricing ───────────────────────────────────────
+  - id: market_saturation_double
+    file: lib/MagicMountain/Service/Market.pm
+    search: '$total_discount += $sat_rate * ($intake->{$trait} // 0);'
+    replace: '$total_discount += $sat_rate * 2 * ($intake->{$trait} // 0);'
+    tests:
+      - t/market_dynamics.t
+
+  - id: market_appetite_cmp
+    file: lib/MagicMountain/Service/Market.pm
+    search: 'if ($daily_intake >= $appetite_base) {'
+    replace: 'if ($daily_intake > $appetite_base) {'
+    tests:
+      - t/market_dynamics.t
+
+  - id: market_desperation_cmp
+    file: lib/MagicMountain/Service/Market.pm
+    search: 'if ($days_idle >= $desperation_days) {'
+    replace: 'if ($days_idle > $desperation_days) {'
+    tests:
+      - t/market_dynamics.t
+
+  - id: market_loyalty_110
+    file: lib/MagicMountain/Service/Market.pm
+    search: '? int($offer_value * 1.05)'
+    replace: '? int($offer_value * 1.10)'
+    tests:
+      - t/market_visit.t
+
+  - id: market_stand_pat_cap
+    file: lib/MagicMountain/Service/Market.pm
+    search: '$chance = 0.85 if $chance > 0.85;'
+    replace: '$chance = 0.95 if $chance > 0.95;'
+    tests:
+      - t/market_dynamics.t
+
+  # ── Prospecting push math ─────────────────────────────────────────
+  - id: prospect_growth_floor
+    file: lib/MagicMountain/Activity/Prospecting.pm
+    search: '$growth = 1 if $growth < 1;'
+    replace: '$growth = 1 if $growth < 0;'
+    tests:
+      - t/activity_prospecting.t
+
+  - id: prospect_collapse_coefficient
+    file: lib/MagicMountain/Activity/Prospecting.pm
+    search: '$collapse_chance = ($stressed ** 3) * 0.80 * $collapse_mult;'
+    replace: '$collapse_chance = ($stressed ** 3) * 0.01 * $collapse_mult;'
+    tests:
+      - t/activity_prospecting.t
+      - t/gameplay_invariants.t
+
+  # EXCLUDED — prospect_collapse_cap ($collapse_chance = 1.0 if > 1.0):
+  # this is an equivalent mutant. The cap only fires when chance > 1.0,
+  # and rand() < chance collapses deterministically for any chance >= 1.0
+  # (rand() is in [0,1)), so removing the cap changes no observable
+  # behavior. No test can catch it; it is documented here rather than
+  # kept as a guaranteed survivor.
+
+  - id: prospect_collapse_season_mult
+    file: lib/MagicMountain/Activity/Prospecting.pm
+    search: "$collapse_mult = $season->daily_modifier('collapse_chance_mult', 1) if $season;"
+    replace: '$collapse_mult = 1;'
+    tests:
+      - t/activity_prospecting.t
+
+  - id: prospect_collapse_never
+    file: lib/MagicMountain/Activity/Prospecting.pm
+    search: 'if (rand() < $collapse_chance) {'
+    replace: 'if (0) {'
+    tests:
+      - t/activity_prospecting.t
+      - t/gameplay_invariants.t

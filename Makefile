@@ -27,6 +27,9 @@ test-budget-baseline:
 	MOJO_MODE=test prove t
 	@perl -Ilib bin/check_test_budget --baseline
 
+mutate:
+	perl -Ilib bin/mutation_check
+
 test-js:
 	node -c public/js/ambient.js && node -c public/js/game.js && echo "JS syntax OK"
 
@@ -86,7 +89,7 @@ check-doc-consistency:
 check-log-event-category:
 	@perl -Ilib bin/check_log_event_category
 
-.PHONY: indent ci-check verify verify-coverage check-columns check-unintended-files check-doc-consistency check-log-event-category test-budget test-budget-baseline
+.PHONY: indent ci-check verify verify-coverage check-columns check-unintended-files check-doc-consistency check-log-event-category test-budget test-budget-baseline mutate
 indent:
 	@echo "Finding Perl files..."
 	@$(PERL_FIND) > .perltidy_file_list || true

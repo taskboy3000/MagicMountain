@@ -9,6 +9,7 @@ use File::Temp qw(tempfile tempdir);
 use File::Slurp qw(write_file);
 use Mojo::JSON qw(encode_json decode_json);
 use YAML::XS;
+use MagicMountain::Model::Season;
 
 use_ok('MagicMountain::Activity::Prospecting');
 use_ok('TestCharacter');
@@ -43,6 +44,10 @@ use_ok('TestCharacter');
         $self->{_random_events} //= do {
             bless { app => $self }, 'FakeRandomEvents';
         };
+    }
+    sub active_season {
+        my $self = shift;
+        return $self->{_active_season};
     }
 }
 {
@@ -315,6 +320,84 @@ subtest 'guaranteed collapse when instability exceeds max' => sub {
 
     is($char->{scrap}, 0, 'scrap unchanged on collapse');
     is($char->{score}, 0, 'score unchanged on collapse');
+};
+
+subtest 'collapse_chance_mult season modifier scales the collapse roll' => sub {
+    # Added for plan 3.4: pins the season daily_modifier('collapse_chance_mult')
+    # knob documented in TUNING.md. The formula is solved exactly:
+    #
+    #   ratio    = 60/100 = 0.60, stable threshold 0.50
+    #   stressed = (0.60 - 0.50) / (1 - 0.50) = 0.20
+    #   chance   = 0.20^3 * 0.80 * mult = 0.0064 * mult
+    #
+    # With mult = 10, chance = 0.064; with the modifier ignored (the
+    # mutation catalog's probe), chance = 0.0064. The collapse roll is
+    # push()'s second rand() call (growth consumes the first), so we
+    # calibrate a seed whose second roll lands in [0.0064, 0.064): the
+    # push collapses with the modifier and survives without it — the
+    # outcome flips deterministically, on any perl's rand sequence.
+
+    my $content_file = _make_content_file();
+    my $p            = _make_singleton($content_file);
+    my $char         = _fresh_char();
+
+    my $dir    = tempdir(CLEANUP => 1);
+    my $season_model = MagicMountain::Model::Season->new(file => "$dir/seasons.json");
+    my $season = $season_model->create(
+        id => 's1', label => 'Test', status => 'active',
+        day => 1, length => 30,
+        faction_state    => {},
+        daily_modifiers  => { collapse_chance_mult => 10 },
+    );
+    $season->save;
+    $p->app->{_active_season} = $season;
+
+    # Find a seed whose second rand() lands in the discriminating window.
+    my $seed;
+    for my $s (1 .. 100_000) {
+        srand($s);
+        rand();                      # growth roll (consumed first by push)
+        my $r2 = rand();             # collapse roll
+        if ($r2 >= 0.0064 && $r2 < 0.064) { $seed = $s; last; }
+    }
+    ok($seed, 'calibrated a seed whose collapse roll lands in (0.0064, 0.064)');
+
+    srand($seed);
+    $p->dispatch($char, 'begin');
+
+    # Pin the artifact to the solvable state: ratio 0.60, no evolution
+    # branch, known growth range.
+    my $art = $p->artifact;
+    $art->{max_instability}  = 100;
+    $art->{instability}      = 60;
+    $art->{state_thresholds} = { stable => 0.50, strained => 0.70 };
+    $art->{can_evolve}       = 0;
+    $p->artifact($art);
+
+    my $result;
+    srand($seed);
+    $result = $p->dispatch($char, 'push');
+
+    is($result->{view}{result}, 'collapse',
+        'mult 10: chance 0.064 > rolled value -> collapse');
+    is($p->phase, 'idle', 'phase -> idle after collapse');
+
+    # Same world, modifier removed: chance 0.0064 <= rolled value -> survives.
+    $season->setCol('daily_modifiers', {});
+    $season->save;
+    $p->dispatch($char, 'begin');
+    $art = $p->artifact;
+    $art->{max_instability}  = 100;
+    $art->{instability}      = 60;
+    $art->{state_thresholds} = { stable => 0.50, strained => 0.70 };
+    $art->{can_evolve}       = 0;
+    $p->artifact($art);
+
+    srand($seed);
+    $result = $p->dispatch($char, 'push');
+
+    is($result->{view}{result}, 'push',
+        'no modifier: chance 0.0064 <= rolled value -> survives');
 };
 
 # ── Breakthrough ──────────────────────────────────────────────────────

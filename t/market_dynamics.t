@@ -289,4 +289,32 @@ subtest 'multi-trait saturation averages across traits' => sub {
         "multi-trait saturation: $dyn (expected $expected)");
 };
 
+subtest 'stand_pat_chance: skill + standing, capped at 0.85' => sub {
+    # Added for plan 3.4: the mutation catalog's cap-raise probe survived
+    # until this pinned the formula and its ceiling.
+    my $m = fresh_market();
+
+    my $customer = { faction_id => 'syndicate' };
+
+    # Base: 0.30, no skill, no standing.
+    my $bare = bless { skill_selling => 0, standing => {} }, 'FakeShedItem';
+    is($m->rules->stand_pat_chance($bare, $customer), 0.30,
+        'no skill, no standing: 0.30 base');
+
+    # 0.30 + 1*0.15 + 5*0.02 = 0.55 — under the cap.
+    my $mid = bless { skill_selling => 1, standing => { syndicate => 5 } }, 'FakeShedItem';
+    is($m->rules->stand_pat_chance($mid, $customer), 0.55,
+        'skill 1 + standing 5: 0.55');
+
+    # 0.30 + 4*0.15 + 20*0.02 = 1.30 — above the cap, clamped to 0.85.
+    my $high = bless { skill_selling => 4, standing => { syndicate => 20 } }, 'FakeShedItem';
+    is($m->rules->stand_pat_chance($high, $customer), 0.85,
+        'skill 4 + standing 20: capped at 0.85');
+
+    # Standing for a different faction does not count.
+    my $other = bless { skill_selling => 0, standing => { faculty => 50 } }, 'FakeShedItem';
+    is($m->rules->stand_pat_chance($other, $customer), 0.30,
+        'standing toward another faction does not count');
+};
+
 done_testing;

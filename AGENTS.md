@@ -73,6 +73,16 @@ name. `data-shed-item-id="abc"` → `body.shed_item_id = "abc"`.
   `seed_bots`, `catch_up_missed_cycles`, `SeasonFinalizer::finalize`,
   `SeasonManager::ensure_season`); direct model construction is fine for
   preconditions and domain-unit tests but must not be the only coverage.
+- **Regression tests**: every fixed bug gets a regression test (that is the
+  "reproduce before fixing" rule made durable). `make mutate` is the
+  behavior-gate backstop for the economy modules: `t/mutation_catalog.yml`
+  seeds mutations into PawnCalculator / Service::Market pricing /
+  Prospecting push math, and every mutation must be caught by the suite
+  (survivors = missing gates). Add a catalog entry alongside any economic
+  rule change; equivalent mutants (no observable behavior change) are
+  documented in the catalog, not left as guaranteed survivors. Run
+  `make mutate` before pushing gameplay-economy changes; it is not part of
+  the default `ci-check`.
 - **Walkthrough**: every endpoint change updates `bin/walkthrough`.
 - **TUNING.md**: update `docs/TUNING.md` when changing defaults or content
   YAML.
