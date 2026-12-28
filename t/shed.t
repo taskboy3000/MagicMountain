@@ -1,6 +1,7 @@
 use Modern::Perl;
 use Test::More;
 use Mojo::JSON qw(encode_json);
+use File::Temp qw(tempdir);
 use FindBin;
 use lib ("$FindBin::Bin/../lib", "$FindBin::Bin/lib");
 use TestEnv;
@@ -8,6 +9,10 @@ use TestEnv;
 use MagicMountain::Model::ShedItem;
 use MagicMountain::Controller::Shed;
 use MagicMountain::Service::PawnCalculator;
+
+# Shed coverage, merged 2026-12-27 from model_shed_item.t (plan 3.2):
+# controller-unit filter/sort tests first, then the model CRUD tests
+# against a real (tempdir) state file.
 
 my $D = {
     fresh_multiplier    => 1.0,
@@ -159,6 +164,58 @@ subtest 'no filters returns all' => sub {
         return $self->{_params}{$name};
     }
     1;
+}
+
+# ── From model_shed_item.t ────────────────────────────────────────────
+# Model CRUD against a real state file (the module itself is `use`d at
+# the top; the model tolerates a not-yet-existing file, so no seed write).
+{
+    my $shed_dir = tempdir(CLEANUP => 1);
+    my $shed = MagicMountain::Model::ShedItem->new(file => "$shed_dir/shed.json");
+
+    subtest 'create and save' => sub {
+        my $item = $shed->create(
+            char_id             => 'char-1',
+            artifact_id         => 'thermal_box_001',
+            original_value      => 20,
+            decayed_value       => 20,
+            condition           => 'fresh',
+            estimated_value_min => 16,
+            estimated_value_max => 24,
+        );
+        is($item->getCol('char_id'), 'char-1', 'char_id set');
+        is($item->getCol('artifact_id'), 'thermal_box_001', 'artifact_id set');
+        is($item->getCol('condition'), 'fresh', 'condition set');
+        is($item->getCol('id'), undef, 'no id before save');
+
+        $item->save;
+        ok($item->getCol('id'), 'id assigned after save');
+    };
+
+    subtest 'load by id' => sub {
+        my $item = $shed->create(char_id => 'char-2', artifact_id => 'crystal_chime_001');
+        $item->save;
+        my $id = $item->getCol('id');
+
+        my $loaded = $shed->get($id);
+        ok($loaded, 'loaded by id');
+        is($loaded->getCol('artifact_id'), 'crystal_chime_001', 'artifact_id preserved');
+    };
+
+    subtest 'find by char_id' => sub {
+        my $results = $shed->find(sub { $_[0]->{char_id} eq 'char-1' });
+        ok(@$results >= 1, 'found items for char-1');
+    };
+
+    subtest 'delete' => sub {
+        my $item = $shed->create(char_id => 'char-3', artifact_id => 'test');
+        $item->save;
+        my $id = $item->getCol('id');
+
+        $item->delete;
+        my $loaded = $shed->get($id);
+        is($loaded, undef, 'deleted item gone');
+    };
 }
 
 done_testing;
